@@ -31,8 +31,22 @@ export default function AnalyticsPage() {
     queryKey: ["/api/analytics"],
   });
 
-  const handleExport = (type: string) => {
-    window.location.href = `/api/export/${type}`;
+  const handleExport = async (type: string) => {
+    try {
+      const response = await fetch(`/api/export/${type}`);
+      if (!response.ok) throw new Error("Export failed");
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${type}-export.csv`;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+    } catch {
+      console.error("Export failed");
+    }
   };
 
   if (isLoading) {

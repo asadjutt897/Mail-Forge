@@ -2,9 +2,12 @@ import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useParams, useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Badge } from "@/components/ui/badge";
 import {
   Table,
   TableBody,
@@ -21,6 +24,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { StatCard } from "@/components/stat-card";
 import { StatusBadge } from "@/components/status-badge";
@@ -40,8 +50,12 @@ import {
   Plus,
   Search,
   UserPlus,
+  FlaskConical,
+  Calendar,
+  Clock,
+  Trash2,
 } from "lucide-react";
-import type { Campaign, CampaignRecipient, Lead } from "@shared/schema";
+import type { Campaign, CampaignRecipient, Lead, ABVariant, ScheduledCampaign } from "@shared/schema";
 
 export default function CampaignDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -50,6 +64,12 @@ export default function CampaignDetailPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [isAddRecipientsOpen, setIsAddRecipientsOpen] = useState(false);
   const [selectedLeads, setSelectedLeads] = useState<string[]>([]);
+  const [isVariantDialogOpen, setIsVariantDialogOpen] = useState(false);
+  const [variantForm, setVariantForm] = useState({ name: "", subject: "", body: "", weight: 50 });
+  const [scheduleForm, setScheduleForm] = useState({
+    scheduledAt: "",
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  });
 
   const { data: campaign, isLoading: campaignLoading } = useQuery<Campaign>({
     queryKey: ["/api/campaigns", id],
@@ -62,6 +82,16 @@ export default function CampaignDetailPage() {
   const { data: leads } = useQuery<Lead[]>({
     queryKey: ["/api/leads"],
   });
+
+  const { data: variants = [] } = useQuery<ABVariant[]>({
+    queryKey: ["/api/campaigns", id, "variants"],
+  });
+
+  const { data: allSchedules = [] } = useQuery<ScheduledCampaign[]>({
+    queryKey: ["/api/scheduled-campaigns"],
+  });
+  
+  const schedules = allSchedules.filter(s => s.campaignId === id);
 
   const startMutation = useMutation({
     mutationFn: async () => {
@@ -104,6 +134,63 @@ export default function CampaignDetailPage() {
     },
     onError: () => {
       toast({ title: "Failed to add recipients", variant: "destructive" });
+    },
+  });
+
+  const createVariantMutation = useMutation({
+    mutationFn: async (data: typeof variantForm) => {
+      return apiRequest(`/api/campaigns/${id}/variants`, { method: "POST", body: JSON.stringify(data) });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/campaigns", id, "variants"] });
+      setIsVariantDialogOpen(false);
+      setVariantForm({ name: "", subject: "", body: "", weight: 50 });
+      toast({ title: "A/B variant created" });
+    },
+    onError: () => {
+      toast({ title: "Failed to create variant", variant: "destructive" });
+    },
+  });
+
+  const deleteVariantMutation = useMutation({
+    mutationFn: async (variantId: string) => {
+      return apiRequest(`/api/campaigns/${id}/variants/${variantId}`, { method: "DELETE" });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/campaigns", id, "variants"] });
+      toast({ title: "Variant deleted" });
+    },
+    onError: () => {
+      toast({ title: "Failed to delete variant", variant: "destructive" });
+    },
+  });
+
+  const scheduleCampaignMutation = useMutation({
+    mutationFn: async (data: typeof scheduleForm) => {
+      return apiRequest(`/api/campaigns/${id}/schedule`, { method: "POST", body: JSON.stringify(data) });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/scheduled-campaigns"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/campaigns", id] });
+      setScheduleForm({ scheduledAt: "", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+      toast({ title: "Campaign scheduled" });
+    },
+    onError: () => {
+      toast({ title: "Failed to schedule campaign", variant: "destructive" });
+    },
+  });
+
+  const cancelScheduleMutation = useMutation({
+    mutationFn: async () => {
+      return apiRequest(`/api/campaigns/${id}/schedule`, { method: "DELETE" });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/scheduled-campaigns"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/campaigns", id] });
+      toast({ title: "Schedule cancelled" });
+    },
+    onError: () => {
+      toast({ title: "Failed to cancel schedule", variant: "destructive" });
     },
   });
 
@@ -227,9 +314,11 @@ export default function CampaignDetailPage() {
       </div>
 
       <Tabs defaultValue="recipients" className="space-y-4">
-        <TabsList>
+        <TabsList className="flex-wrap">
           <TabsTrigger value="recipients" data-testid="tab-recipients">Recipients</TabsTrigger>
           <TabsTrigger value="content" data-testid="tab-content">Content</TabsTrigger>
+          <TabsTrigger value="ab-testing" data-testid="tab-ab-testing">A/B Testing</TabsTrigger>
+          <TabsTrigger value="schedule" data-testid="tab-schedule">Schedule</TabsTrigger>
           <TabsTrigger value="analytics" data-testid="tab-analytics">Analytics</TabsTrigger>
         </TabsList>
 
@@ -330,6 +419,175 @@ export default function CampaignDetailPage() {
               </div>
             </CardContent>
           </Card>
+        </TabsContent>
+
+        <TabsContent value="ab-testing">
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between gap-4 flex-wrap space-y-0">
+              <div>
+                <CardTitle className="text-base">A/B Testing Variants</CardTitle>
+                <CardDescription>Test different subject lines and content to optimize performance</CardDescription>
+              </div>
+              <Button onClick={() => setIsVariantDialogOpen(true)} data-testid="button-add-variant">
+                <Plus className="h-4 w-4 mr-2" />
+                Add Variant
+              </Button>
+            </CardHeader>
+            <CardContent>
+              {variants.length === 0 ? (
+                <div className="text-center py-8">
+                  <FlaskConical className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
+                  <p className="text-muted-foreground mb-4">No A/B variants configured</p>
+                  <p className="text-sm text-muted-foreground">Create variants to test different email content</p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {variants.map((variant) => {
+                    const totalSent = variants.reduce((sum, v) => sum + (v.sentCount || 0), 0);
+                    const sentPercent = totalSent > 0 ? Math.round((variant.sentCount || 0) / totalSent * 100) : 0;
+                    return (
+                      <div key={variant.id} className="border rounded-md p-4" data-testid={`card-variant-${variant.id}`}>
+                        <div className="flex items-start justify-between gap-4 flex-wrap">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <h4 className="font-medium">{variant.name}</h4>
+                              <Badge variant="outline">{variant.weight}% weight</Badge>
+                            </div>
+                            <p className="text-sm text-muted-foreground mt-1">{variant.subject}</p>
+                          </div>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => deleteVariantMutation.mutate(variant.id)}
+                            data-testid={`button-delete-variant-${variant.id}`}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </div>
+                        <div className="grid grid-cols-4 gap-4 mt-4 text-sm">
+                          <div>
+                            <span className="text-muted-foreground">Sent</span>
+                            <p className="font-medium">{variant.sentCount || 0} ({sentPercent}%)</p>
+                          </div>
+                          <div>
+                            <span className="text-muted-foreground">Opens</span>
+                            <p className="font-medium">{variant.openCount || 0}</p>
+                          </div>
+                          <div>
+                            <span className="text-muted-foreground">Clicks</span>
+                            <p className="font-medium">{variant.clickCount || 0}</p>
+                          </div>
+                          <div>
+                            <span className="text-muted-foreground">Open Rate</span>
+                            <p className="font-medium">{variant.sentCount ? Math.round((variant.openCount || 0) / variant.sentCount * 100) : 0}%</p>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="schedule">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Schedule Campaign</CardTitle>
+                <CardDescription>Set a future date and time to automatically start this campaign</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="space-y-2">
+                  <Label>Date & Time</Label>
+                  <Input
+                    type="datetime-local"
+                    value={scheduleForm.scheduledAt}
+                    onChange={(e) => setScheduleForm(prev => ({ ...prev, scheduledAt: e.target.value }))}
+                    data-testid="input-schedule-datetime"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>Timezone</Label>
+                  <Select
+                    value={scheduleForm.timezone}
+                    onValueChange={(value) => setScheduleForm(prev => ({ ...prev, timezone: value }))}
+                  >
+                    <SelectTrigger data-testid="select-timezone">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="America/New_York">Eastern Time (ET)</SelectItem>
+                      <SelectItem value="America/Chicago">Central Time (CT)</SelectItem>
+                      <SelectItem value="America/Denver">Mountain Time (MT)</SelectItem>
+                      <SelectItem value="America/Los_Angeles">Pacific Time (PT)</SelectItem>
+                      <SelectItem value="UTC">UTC</SelectItem>
+                      <SelectItem value="Europe/London">London (GMT)</SelectItem>
+                      <SelectItem value="Europe/Paris">Paris (CET)</SelectItem>
+                      <SelectItem value="Asia/Tokyo">Tokyo (JST)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <Button
+                  onClick={() => scheduleCampaignMutation.mutate(scheduleForm)}
+                  disabled={!scheduleForm.scheduledAt || scheduleCampaignMutation.isPending}
+                  className="w-full"
+                  data-testid="button-schedule-campaign"
+                >
+                  <Calendar className="h-4 w-4 mr-2" />
+                  Schedule Campaign
+                </Button>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Scheduled Runs</CardTitle>
+                <CardDescription>Upcoming and past scheduled campaign runs</CardDescription>
+              </CardHeader>
+              <CardContent>
+                {schedules.length === 0 ? (
+                  <div className="text-center py-8">
+                    <Clock className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
+                    <p className="text-muted-foreground">No scheduled runs</p>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {schedules.map((schedule) => (
+                      <div
+                        key={schedule.id}
+                        className="flex items-center justify-between gap-4 p-3 border rounded-md"
+                        data-testid={`row-schedule-${schedule.id}`}
+                      >
+                        <div>
+                          <p className="text-sm font-medium">
+                            {new Date(schedule.scheduledAt).toLocaleString()}
+                          </p>
+                          <p className="text-xs text-muted-foreground">{schedule.timezone}</p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Badge variant={schedule.status === "pending" ? "secondary" : schedule.status === "executed" ? "default" : "destructive"}>
+                            {schedule.status}
+                          </Badge>
+                          {schedule.status === "pending" && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => cancelScheduleMutation.mutate()}
+                              data-testid={`button-cancel-schedule-${schedule.id}`}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </div>
         </TabsContent>
 
         <TabsContent value="analytics">
@@ -456,6 +714,70 @@ export default function CampaignDetailPage() {
                 : `Add ${selectedLeads.length} Recipient${selectedLeads.length !== 1 ? "s" : ""}`}
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={isVariantDialogOpen} onOpenChange={setIsVariantDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Create A/B Variant</DialogTitle>
+            <DialogDescription>
+              Add a new variant to test different email content
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 pt-4">
+            <div className="space-y-2">
+              <Label>Variant Name</Label>
+              <Input
+                placeholder="e.g., Variant B"
+                value={variantForm.name}
+                onChange={(e) => setVariantForm(prev => ({ ...prev, name: e.target.value }))}
+                data-testid="input-variant-name"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Subject Line</Label>
+              <Input
+                placeholder="Alternative subject line..."
+                value={variantForm.subject}
+                onChange={(e) => setVariantForm(prev => ({ ...prev, subject: e.target.value }))}
+                data-testid="input-variant-subject"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Email Body</Label>
+              <Textarea
+                placeholder="Alternative email content..."
+                value={variantForm.body}
+                onChange={(e) => setVariantForm(prev => ({ ...prev, body: e.target.value }))}
+                className="min-h-[120px]"
+                data-testid="input-variant-body"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Weight (% of recipients)</Label>
+              <Input
+                type="number"
+                min="1"
+                max="100"
+                value={variantForm.weight}
+                onChange={(e) => setVariantForm(prev => ({ ...prev, weight: parseInt(e.target.value) || 50 }))}
+                data-testid="input-variant-weight"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setIsVariantDialogOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                onClick={() => createVariantMutation.mutate(variantForm)}
+                disabled={!variantForm.name || !variantForm.subject || !variantForm.body || createVariantMutation.isPending}
+                data-testid="button-create-variant"
+              >
+                Create Variant
+              </Button>
+            </div>
+          </div>
         </DialogContent>
       </Dialog>
     </div>
