@@ -19,7 +19,7 @@ export default function TemplatesPage() {
   const [formData, setFormData] = useState({
     name: "",
     subject: "",
-    body: "",
+    htmlContent: "",
     category: "",
   });
 
@@ -29,7 +29,7 @@ export default function TemplatesPage() {
 
   const createMutation = useMutation({
     mutationFn: async (data: typeof formData) => {
-      return apiRequest("/api/templates", { method: "POST", body: JSON.stringify(data) });
+      return apiRequest("POST", "/api/templates", data);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/templates"] });
@@ -44,7 +44,7 @@ export default function TemplatesPage() {
 
   const updateMutation = useMutation({
     mutationFn: async ({ id, data }: { id: string; data: typeof formData }) => {
-      return apiRequest(`/api/templates/${id}`, { method: "PATCH", body: JSON.stringify(data) });
+      return apiRequest("PATCH", `/api/templates/${id}`, data);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/templates"] });
@@ -60,7 +60,7 @@ export default function TemplatesPage() {
 
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
-      return apiRequest(`/api/templates/${id}`, { method: "DELETE" });
+      return apiRequest("DELETE", `/api/templates/${id}`);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/templates"] });
@@ -72,7 +72,7 @@ export default function TemplatesPage() {
   });
 
   const resetForm = () => {
-    setFormData({ name: "", subject: "", body: "", category: "" });
+    setFormData({ name: "", subject: "", htmlContent: "", category: "" });
   };
 
   const handleEdit = (template: EmailTemplate) => {
@@ -80,7 +80,7 @@ export default function TemplatesPage() {
     setFormData({
       name: template.name,
       subject: template.subject,
-      body: template.body,
+      htmlContent: template.htmlContent || "",
       category: template.category || "",
     });
     setIsDialogOpen(true);
@@ -91,7 +91,7 @@ export default function TemplatesPage() {
     setFormData({
       name: `${template.name} (Copy)`,
       subject: template.subject,
-      body: template.body,
+      htmlContent: template.htmlContent || "",
       category: template.category || "",
     });
     setIsDialogOpen(true);
@@ -108,7 +108,7 @@ export default function TemplatesPage() {
   const insertVariable = (variable: string) => {
     setFormData(prev => ({
       ...prev,
-      body: prev.body + `{{${variable}}}`,
+      htmlContent: prev.htmlContent + `{{${variable}}}`,
     }));
   };
 
@@ -214,8 +214,8 @@ export default function TemplatesPage() {
                 </div>
                 <Textarea
                   placeholder="Write your email content here. Use {{firstName}}, {{company}}, etc. for personalization..."
-                  value={formData.body}
-                  onChange={(e) => setFormData(prev => ({ ...prev, body: e.target.value }))}
+                  value={formData.htmlContent}
+                  onChange={(e) => setFormData(prev => ({ ...prev, htmlContent: e.target.value }))}
                   className="min-h-[200px]"
                   data-testid="input-template-body"
                 />
@@ -226,7 +226,7 @@ export default function TemplatesPage() {
                 </Button>
                 <Button 
                   onClick={handleSubmit}
-                  disabled={!formData.name || !formData.subject || !formData.body || createMutation.isPending || updateMutation.isPending}
+                  disabled={!formData.name || !formData.subject || !formData.htmlContent || createMutation.isPending || updateMutation.isPending}
                   data-testid="button-save-template"
                 >
                   {editingTemplate ? "Update" : "Create"} Template
@@ -268,7 +268,7 @@ export default function TemplatesPage() {
               </CardHeader>
               <CardContent>
                 <p className="text-sm text-muted-foreground line-clamp-3 mb-4">
-                  {template.body}
+                  {template.htmlContent}
                 </p>
                 <div className="flex items-center gap-2 flex-wrap">
                   <Button
