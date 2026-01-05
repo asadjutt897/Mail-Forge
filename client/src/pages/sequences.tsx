@@ -42,7 +42,17 @@ export default function SequencesPage() {
 
   const createMutation = useMutation({
     mutationFn: async (data: { name: string; description: string; stopOnReply: boolean; stopOnClick: boolean; steps: SequenceStep[] }) => {
-      return apiRequest("/api/sequences", { method: "POST", body: JSON.stringify(data) });
+      // Map frontend field names to backend schema field names
+      const mappedSteps = data.steps.map(step => ({
+        subject: step.subject,
+        htmlContent: step.body, // Map 'body' to 'htmlContent'
+        delayDays: step.delayDays,
+        delayHours: step.delayHours,
+        delayMinutes: step.delayMinutes,
+        sendAtTime: step.sendAtTime,
+        useSpecificTime: step.useSpecificTime,
+      }));
+      return apiRequest("/api/sequences", { method: "POST", body: JSON.stringify({ ...data, steps: mappedSteps }) });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/sequences"] });

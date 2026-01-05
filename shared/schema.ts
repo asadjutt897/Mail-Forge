@@ -243,6 +243,9 @@ export const sequenceSteps = pgTable("sequence_steps", {
   stepOrder: integer("step_order").notNull(),
   delayDays: integer("delay_days").default(1),
   delayHours: integer("delay_hours").default(0),
+  delayMinutes: integer("delay_minutes").default(0),
+  sendAtTime: text("send_at_time"), // Specific time of day to send (e.g., "09:00")
+  useSpecificTime: boolean("use_specific_time").default(false), // Whether to use specific time vs delay
   subject: text("subject"),
   htmlContent: text("html_content"),
   textContent: text("text_content"),
