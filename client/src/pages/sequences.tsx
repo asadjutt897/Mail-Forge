@@ -18,6 +18,9 @@ interface SequenceStep {
   body: string;
   delayDays: number;
   delayHours: number;
+  delayMinutes: number;
+  sendAtTime: string; // Optional: specific time of day to send (e.g., "09:00")
+  useSpecificTime: boolean; // Whether to use specific time vs delay
 }
 
 export default function SequencesPage() {
@@ -30,7 +33,7 @@ export default function SequencesPage() {
     stopOnClick: false,
   });
   const [steps, setSteps] = useState<SequenceStep[]>([
-    { subject: "", body: "", delayDays: 0, delayHours: 0 },
+    { subject: "", body: "", delayDays: 0, delayHours: 0, delayMinutes: 0, sendAtTime: "09:00", useSpecificTime: false },
   ]);
 
   const { data: sequences = [], isLoading } = useQuery<EmailSequence[]>({
@@ -80,11 +83,11 @@ export default function SequencesPage() {
 
   const resetForm = () => {
     setFormData({ name: "", description: "", stopOnReply: true, stopOnClick: false });
-    setSteps([{ subject: "", body: "", delayDays: 0, delayHours: 0 }]);
+    setSteps([{ subject: "", body: "", delayDays: 0, delayHours: 0, delayMinutes: 0, sendAtTime: "09:00", useSpecificTime: false }]);
   };
 
   const addStep = () => {
-    setSteps(prev => [...prev, { subject: "", body: "", delayDays: 1, delayHours: 0 }]);
+    setSteps(prev => [...prev, { subject: "", body: "", delayDays: 1, delayHours: 0, delayMinutes: 0, sendAtTime: "09:00", useSpecificTime: false }]);
   };
 
   const removeStep = (index: number) => {
@@ -93,7 +96,7 @@ export default function SequencesPage() {
     }
   };
 
-  const updateStep = (index: number, field: keyof SequenceStep, value: string | number) => {
+  const updateStep = (index: number, field: keyof SequenceStep, value: string | number | boolean) => {
     setSteps(prev => prev.map((step, i) => 
       i === index ? { ...step, [field]: value } : step
     ));
@@ -211,28 +214,62 @@ export default function SequencesPage() {
                     </CardHeader>
                     <CardContent className="space-y-4">
                       {index > 0 && (
-                        <div className="flex items-center gap-4 flex-wrap">
-                          <Clock className="h-4 w-4 text-muted-foreground shrink-0" />
-                          <span className="text-sm text-muted-foreground">Wait</span>
-                          <Input
-                            type="number"
-                            min="0"
-                            value={step.delayDays}
-                            onChange={(e) => updateStep(index, "delayDays", parseInt(e.target.value) || 0)}
-                            className="w-20"
-                            data-testid={`input-step-${index}-delay-days`}
-                          />
-                          <span className="text-sm text-muted-foreground">days</span>
-                          <Input
-                            type="number"
-                            min="0"
-                            max="23"
-                            value={step.delayHours}
-                            onChange={(e) => updateStep(index, "delayHours", parseInt(e.target.value) || 0)}
-                            className="w-20"
-                            data-testid={`input-step-${index}-delay-hours`}
-                          />
-                          <span className="text-sm text-muted-foreground">hours after previous step</span>
+                        <div className="space-y-3 border-t pt-3">
+                          <div className="flex items-center gap-4 flex-wrap">
+                            <Clock className="h-4 w-4 text-muted-foreground shrink-0" />
+                            <span className="text-sm font-medium">Wait</span>
+                            <Input
+                              type="number"
+                              min="0"
+                              value={step.delayDays}
+                              onChange={(e) => updateStep(index, "delayDays", parseInt(e.target.value) || 0)}
+                              className="w-16"
+                              data-testid={`input-step-${index}-delay-days`}
+                            />
+                            <span className="text-sm text-muted-foreground">days</span>
+                            <Input
+                              type="number"
+                              min="0"
+                              max="23"
+                              value={step.delayHours}
+                              onChange={(e) => updateStep(index, "delayHours", parseInt(e.target.value) || 0)}
+                              className="w-16"
+                              data-testid={`input-step-${index}-delay-hours`}
+                            />
+                            <span className="text-sm text-muted-foreground">hours</span>
+                            <Input
+                              type="number"
+                              min="0"
+                              max="59"
+                              value={step.delayMinutes}
+                              onChange={(e) => updateStep(index, "delayMinutes", parseInt(e.target.value) || 0)}
+                              className="w-16"
+                              data-testid={`input-step-${index}-delay-minutes`}
+                            />
+                            <span className="text-sm text-muted-foreground">minutes after previous step</span>
+                          </div>
+                          <div className="flex items-center gap-4 flex-wrap">
+                            <div className="flex items-center gap-2">
+                              <Switch
+                                checked={step.useSpecificTime}
+                                onCheckedChange={(checked) => updateStep(index, "useSpecificTime", checked)}
+                                data-testid={`switch-step-${index}-specific-time`}
+                              />
+                              <Label className="text-sm cursor-pointer">Send at specific time</Label>
+                            </div>
+                            {step.useSpecificTime && (
+                              <div className="flex items-center gap-2">
+                                <Input
+                                  type="time"
+                                  value={step.sendAtTime}
+                                  onChange={(e) => updateStep(index, "sendAtTime", e.target.value)}
+                                  className="w-32"
+                                  data-testid={`input-step-${index}-send-time`}
+                                />
+                                <span className="text-sm text-muted-foreground">(local time)</span>
+                              </div>
+                            )}
+                          </div>
                         </div>
                       )}
                       <div className="space-y-2">
