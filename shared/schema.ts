@@ -38,6 +38,7 @@ export const campaigns = pgTable("campaigns", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   smtpAccountId: varchar("smtp_account_id"),
   smtpAccountIds: text("smtp_account_ids").array(), // Array of selected SMTP account IDs for this campaign
+  listIds: text("list_ids").array(), // Array of lead list IDs to target
   templateId: varchar("template_id"), // Reference to email template (for single email campaigns)
   sequenceId: varchar("sequence_id"), // Reference to email sequence (for drip campaigns)
   campaignType: text("campaign_type").default("template"), // "template" or "sequence"
@@ -58,9 +59,23 @@ export const insertCampaignSchema = createInsertSchema(campaigns).omit({ id: tru
 export type InsertCampaign = z.infer<typeof insertCampaignSchema>;
 export type Campaign = typeof campaigns.$inferSelect;
 
+// Lead List - groups of leads for organization
+export const leadLists = pgTable("lead_lists", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull(),
+  description: text("description"),
+  leadCount: integer("lead_count").default(0),
+  createdAt: text("created_at").notNull(),
+});
+
+export const insertLeadListSchema = createInsertSchema(leadLists).omit({ id: true });
+export type InsertLeadList = z.infer<typeof insertLeadListSchema>;
+export type LeadList = typeof leadLists.$inferSelect;
+
 // Lead - contact information
 export const leads = pgTable("leads", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  listId: varchar("list_id"), // Reference to lead list
   firstName: text("first_name"),
   lastName: text("last_name"),
   email: text("email").notNull(),

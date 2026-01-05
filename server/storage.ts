@@ -7,6 +7,8 @@ import {
   type InsertCampaign,
   type Lead,
   type InsertLead,
+  type LeadList,
+  type InsertLeadList,
   type CampaignRecipient,
   type InsertCampaignRecipient,
   type VerificationJob,
@@ -42,6 +44,7 @@ import {
   smtpAccounts,
   campaigns,
   leads,
+  leadLists,
   campaignRecipients,
   verificationJobs,
   verificationResults,
@@ -77,6 +80,13 @@ export interface IStorage {
   createCampaign(campaign: InsertCampaign): Promise<Campaign>;
   updateCampaign(id: string, campaign: Partial<InsertCampaign>): Promise<Campaign | undefined>;
   deleteCampaign(id: string): Promise<boolean>;
+
+  getLeadLists(): Promise<LeadList[]>;
+  getLeadList(id: string): Promise<LeadList | undefined>;
+  createLeadList(list: InsertLeadList): Promise<LeadList>;
+  updateLeadList(id: string, list: Partial<InsertLeadList>): Promise<LeadList | undefined>;
+  deleteLeadList(id: string): Promise<boolean>;
+  getLeadsByListId(listId: string): Promise<Lead[]>;
 
   getLeads(): Promise<Lead[]>;
   getLead(id: string): Promise<Lead | undefined>;
@@ -232,6 +242,35 @@ export class DatabaseStorage implements IStorage {
     return deleted.length > 0;
   }
 
+  async getLeadLists(): Promise<LeadList[]> {
+    return db.select().from(leadLists).orderBy(desc(leadLists.createdAt));
+  }
+
+  async getLeadList(id: string): Promise<LeadList | undefined> {
+    const [list] = await db.select().from(leadLists).where(eq(leadLists.id, id));
+    return list || undefined;
+  }
+
+  async createLeadList(list: InsertLeadList): Promise<LeadList> {
+    const [created] = await db.insert(leadLists).values(list).returning();
+    return created;
+  }
+
+  async updateLeadList(id: string, list: Partial<InsertLeadList>): Promise<LeadList | undefined> {
+    const [updated] = await db.update(leadLists).set(list).where(eq(leadLists.id, id)).returning();
+    return updated || undefined;
+  }
+
+  async deleteLeadList(id: string): Promise<boolean> {
+    await db.update(leads).set({ listId: null }).where(eq(leads.listId, id));
+    const deleted = await db.delete(leadLists).where(eq(leadLists.id, id)).returning();
+    return deleted.length > 0;
+  }
+
+  async getLeadsByListId(listId: string): Promise<Lead[]> {
+    return db.select().from(leads).where(eq(leads.listId, listId)).orderBy(desc(leads.createdAt));
+  }
+
   async getLeads(): Promise<Lead[]> {
     return db.select().from(leads).orderBy(desc(leads.createdAt));
   }
@@ -248,6 +287,11 @@ export class DatabaseStorage implements IStorage {
 
   async createLead(lead: InsertLead): Promise<Lead> {
     const [created] = await db.insert(leads).values(lead).returning();
+    if (lead.listId) {
+      await db.update(leadLists)
+        .set({ leadCount: sql`${leadLists.leadCount} + 1` })
+        .where(eq(leadLists.id, lead.listId));
+    }
     return created;
   }
 
@@ -257,6 +301,12 @@ export class DatabaseStorage implements IStorage {
   }
 
   async deleteLead(id: string): Promise<boolean> {
+    const [existing] = await db.select().from(leads).where(eq(leads.id, id));
+    if (existing?.listId) {
+      await db.update(leadLists)
+        .set({ leadCount: sql`GREATEST(${leadLists.leadCount} - 1, 0)` })
+        .where(eq(leadLists.id, existing.listId));
+    }
     const deleted = await db.delete(leads).where(eq(leads.id, id)).returning();
     return deleted.length > 0;
   }
@@ -264,6 +314,17 @@ export class DatabaseStorage implements IStorage {
   async bulkCreateLeads(leadsData: InsertLead[]): Promise<Lead[]> {
     if (leadsData.length === 0) return [];
     const created = await db.insert(leads).values(leadsData).returning();
+    const listCounts: Record<string, number> = {};
+    for (const lead of leadsData) {
+      if (lead.listId) {
+        listCounts[lead.listId] = (listCounts[lead.listId] || 0) + 1;
+      }
+    }
+    for (const [listId, count] of Object.entries(listCounts)) {
+      await db.update(leadLists)
+        .set({ leadCount: sql`${leadLists.leadCount} + ${count}` })
+        .where(eq(leadLists.id, listId));
+    }
     return created;
   }
 

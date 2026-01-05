@@ -40,7 +40,7 @@ import { EmptyState } from "@/components/empty-state";
 import { TableSkeleton } from "@/components/loading-skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
-import { formatDistanceToNow } from "date-fns";
+import { formatDistanceToNow, format } from "date-fns";
 import {
   Plus,
   Search,
@@ -50,15 +50,20 @@ import {
   CheckCircle,
   Users,
   Upload,
+  FolderPlus,
+  List,
 } from "lucide-react";
-import type { Lead } from "@shared/schema";
+import type { Lead, LeadList } from "@shared/schema";
+import { Badge } from "@/components/ui/badge";
 
 export default function LeadsPage() {
   const { toast } = useToast();
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [listFilter, setListFilter] = useState<string>("all");
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
   const [isUploadDialogOpen, setIsUploadDialogOpen] = useState(false);
+  const [isCreateListDialogOpen, setIsCreateListDialogOpen] = useState(false);
   const [selectedLeads, setSelectedLeads] = useState<string[]>([]);
   const [newLead, setNewLead] = useState({
     firstName: "",
@@ -68,11 +73,19 @@ export default function LeadsPage() {
     title: "",
     phone: "",
     tags: "",
+    listId: "",
   });
   const [csvText, setCsvText] = useState("");
+  const [csvListId, setCsvListId] = useState("");
+  const [newListName, setNewListName] = useState("");
+  const [newListDescription, setNewListDescription] = useState("");
 
   const { data: leads, isLoading } = useQuery<Lead[]>({
     queryKey: ["/api/leads"],
+  });
+
+  const { data: leadLists } = useQuery<LeadList[]>({
+    queryKey: ["/api/lead-lists"],
   });
 
   const createMutation = useMutation({
@@ -81,10 +94,11 @@ export default function LeadsPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/leads"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/lead-lists"] });
       queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
       queryClient.invalidateQueries({ queryKey: ["/api/activities"] });
       setIsCreateDialogOpen(false);
-      setNewLead({ firstName: "", lastName: "", email: "", company: "", title: "", phone: "", tags: "" });
+      setNewLead({ firstName: "", lastName: "", email: "", company: "", title: "", phone: "", tags: "", listId: "" });
       toast({ title: "Lead created successfully" });
     },
     onError: () => {
@@ -93,19 +107,52 @@ export default function LeadsPage() {
   });
 
   const uploadMutation = useMutation({
-    mutationFn: async (csvData: string) => {
-      return apiRequest("POST", "/api/leads/bulk", { csvData });
+    mutationFn: async ({ csvData, listId }: { csvData: string; listId?: string }) => {
+      return apiRequest("POST", "/api/leads/bulk", { csvData, listId: listId || undefined });
     },
     onSuccess: (data: any) => {
       queryClient.invalidateQueries({ queryKey: ["/api/leads"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/lead-lists"] });
       queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
       queryClient.invalidateQueries({ queryKey: ["/api/activities"] });
       setIsUploadDialogOpen(false);
       setCsvText("");
+      setCsvListId("");
       toast({ title: `${data.count || 0} leads imported successfully` });
     },
     onError: () => {
       toast({ title: "Failed to import leads", variant: "destructive" });
+    },
+  });
+
+  const createListMutation = useMutation({
+    mutationFn: async (data: { name: string; description?: string }) => {
+      return apiRequest("POST", "/api/lead-lists", data);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/lead-lists"] });
+      setIsCreateListDialogOpen(false);
+      setNewListName("");
+      setNewListDescription("");
+      toast({ title: "List created successfully" });
+    },
+    onError: () => {
+      toast({ title: "Failed to create list", variant: "destructive" });
+    },
+  });
+
+  const deleteListMutation = useMutation({
+    mutationFn: async (id: string) => {
+      return apiRequest("DELETE", `/api/lead-lists/${id}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/lead-lists"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/leads"] });
+      setListFilter("all");
+      toast({ title: "List deleted" });
+    },
+    onError: () => {
+      toast({ title: "Failed to delete list", variant: "destructive" });
     },
   });
 
@@ -141,6 +188,11 @@ export default function LeadsPage() {
     },
   });
 
+  const getListName = (listId: string | null | undefined) => {
+    if (!listId) return null;
+    return leadLists?.find(l => l.id === listId)?.name || null;
+  };
+
   const filteredLeads = leads?.filter((lead) => {
     const matchesSearch =
       lead.email.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -148,7 +200,8 @@ export default function LeadsPage() {
       lead.lastName?.toLowerCase().includes(searchQuery.toLowerCase()) ||
       lead.company?.toLowerCase().includes(searchQuery.toLowerCase());
     const matchesStatus = statusFilter === "all" || lead.verificationStatus === statusFilter;
-    return matchesSearch && matchesStatus;
+    const matchesList = listFilter === "all" || lead.listId === listFilter || (listFilter === "unassigned" && !lead.listId);
+    return matchesSearch && matchesStatus && matchesList;
   });
 
   const toggleLeadSelection = (leadId: string) => {
@@ -180,7 +233,15 @@ export default function LeadsPage() {
       toast({ title: "Please enter CSV data", variant: "destructive" });
       return;
     }
-    uploadMutation.mutate(csvText);
+    uploadMutation.mutate({ csvData: csvText, listId: csvListId || undefined });
+  };
+
+  const handleCreateList = () => {
+    if (!newListName.trim()) {
+      toast({ title: "Please enter a list name", variant: "destructive" });
+      return;
+    }
+    createListMutation.mutate({ name: newListName, description: newListDescription || undefined });
   };
 
   return (
@@ -191,6 +252,10 @@ export default function LeadsPage() {
           <p className="text-muted-foreground mt-1">Manage your contact database</p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
+          <Button variant="outline" onClick={() => setIsCreateListDialogOpen(true)} data-testid="button-create-list">
+            <FolderPlus className="h-4 w-4 mr-2" />
+            New List
+          </Button>
           <Button variant="outline" onClick={() => setIsUploadDialogOpen(true)} data-testid="button-upload-leads">
             <Upload className="h-4 w-4 mr-2" />
             Import CSV
@@ -201,6 +266,57 @@ export default function LeadsPage() {
           </Button>
         </div>
       </div>
+
+      {leadLists && leadLists.length > 0 && (
+        <Card>
+          <CardHeader className="pb-3">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <h2 className="font-semibold flex items-center gap-2">
+                <List className="h-4 w-4" />
+                Lead Lists
+              </h2>
+            </div>
+          </CardHeader>
+          <CardContent className="pt-0">
+            <div className="flex flex-wrap gap-2">
+              {leadLists.map((list) => (
+                <div
+                  key={list.id}
+                  className={`flex items-center gap-2 px-3 py-2 rounded-md border cursor-pointer transition-colors ${
+                    listFilter === list.id ? "bg-primary/10 border-primary" : "hover-elevate"
+                  }`}
+                  onClick={() => setListFilter(listFilter === list.id ? "all" : list.id)}
+                  data-testid={`list-filter-${list.id}`}
+                >
+                  <div className="flex-1">
+                    <span className="font-medium text-sm">{list.name}</span>
+                    <span className="text-muted-foreground text-xs ml-2">
+                      ({list.leadCount || 0} contacts)
+                    </span>
+                  </div>
+                  <span className="text-muted-foreground text-xs">
+                    {format(new Date(list.createdAt), "MMM d, yyyy")}
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-6 w-6"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (confirm(`Delete list "${list.name}"? Leads in this list will become unassigned.`)) {
+                        deleteListMutation.mutate(list.id);
+                      }
+                    }}
+                    data-testid={`button-delete-list-${list.id}`}
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {selectedLeads.length > 0 && (
         <Card className="bg-primary/5 border-primary/20">
@@ -284,7 +400,7 @@ export default function LeadsPage() {
                   <TableHead>Email</TableHead>
                   <TableHead>Name</TableHead>
                   <TableHead>Company</TableHead>
-                  <TableHead>Title</TableHead>
+                  <TableHead>List</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>Added</TableHead>
                   <TableHead className="w-12"></TableHead>
@@ -307,7 +423,15 @@ export default function LeadsPage() {
                         : "-"}
                     </TableCell>
                     <TableCell>{lead.company || "-"}</TableCell>
-                    <TableCell>{lead.title || "-"}</TableCell>
+                    <TableCell>
+                      {lead.listId ? (
+                        <Badge variant="secondary" className="text-xs">
+                          {getListName(lead.listId) || "Unknown"}
+                        </Badge>
+                      ) : (
+                        <span className="text-muted-foreground text-xs">-</span>
+                      )}
+                    </TableCell>
                     <TableCell>
                       <StatusBadge status={lead.verificationStatus || "pending"} testId={`badge-status-${lead.id}`} />
                     </TableCell>
@@ -429,6 +553,25 @@ export default function LeadsPage() {
                 data-testid="input-lead-tags"
               />
             </div>
+            <div className="space-y-2">
+              <Label htmlFor="list">Add to List</Label>
+              <Select
+                value={newLead.listId}
+                onValueChange={(value) => setNewLead({ ...newLead, listId: value === "none" ? "" : value })}
+              >
+                <SelectTrigger data-testid="select-lead-list">
+                  <SelectValue placeholder="Select a list (optional)" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">No list</SelectItem>
+                  {leadLists?.map((list) => (
+                    <SelectItem key={list.id} value={list.id}>
+                      {list.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setIsCreateDialogOpen(false)}>
@@ -450,12 +593,39 @@ export default function LeadsPage() {
           <DialogHeader>
             <DialogTitle>Import Leads from CSV</DialogTitle>
             <DialogDescription>
-              Paste your CSV data below. The first row should contain headers: email, firstName, lastName, company, title, phone
+              Paste your CSV data below. Select which list to add these contacts to.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-4">
+            <div className="space-y-2">
+              <Label htmlFor="csv-list">Add to List *</Label>
+              <Select
+                value={csvListId}
+                onValueChange={setCsvListId}
+              >
+                <SelectTrigger data-testid="select-csv-list">
+                  <SelectValue placeholder="Select a list for imported leads" />
+                </SelectTrigger>
+                <SelectContent>
+                  {leadLists?.length === 0 ? (
+                    <SelectItem value="no-lists" disabled>Create a list first</SelectItem>
+                  ) : (
+                    leadLists?.map((list) => (
+                      <SelectItem key={list.id} value={list.id}>
+                        {list.name}
+                      </SelectItem>
+                    ))
+                  )}
+                </SelectContent>
+              </Select>
+              {leadLists?.length === 0 && (
+                <p className="text-sm text-muted-foreground">
+                  Create a list first using the "New List" button.
+                </p>
+              )}
+            </div>
             <textarea
-              className="w-full h-64 p-3 border rounded-md font-mono text-sm bg-background"
+              className="w-full h-48 p-3 border rounded-md font-mono text-sm bg-background"
               placeholder="email,firstName,lastName,company,title,phone&#10;john@example.com,John,Doe,Acme Corp,CEO,+1234567890&#10;jane@example.com,Jane,Smith,Tech Inc,CTO,+0987654321"
               value={csvText}
               onChange={(e) => setCsvText(e.target.value)}
@@ -471,10 +641,55 @@ export default function LeadsPage() {
             </Button>
             <Button
               onClick={handleUploadLeads}
-              disabled={uploadMutation.isPending}
+              disabled={uploadMutation.isPending || !csvListId}
               data-testid="button-submit-csv"
             >
               {uploadMutation.isPending ? "Importing..." : "Import Leads"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={isCreateListDialogOpen} onOpenChange={setIsCreateListDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Create New List</DialogTitle>
+            <DialogDescription>
+              Create a list to organize your leads. You can import contacts into this list.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <div className="space-y-2">
+              <Label htmlFor="list-name">List Name *</Label>
+              <Input
+                id="list-name"
+                placeholder="e.g., January 2026 Leads"
+                value={newListName}
+                onChange={(e) => setNewListName(e.target.value)}
+                data-testid="input-list-name"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="list-description">Description</Label>
+              <Input
+                id="list-description"
+                placeholder="Optional description"
+                value={newListDescription}
+                onChange={(e) => setNewListDescription(e.target.value)}
+                data-testid="input-list-description"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setIsCreateListDialogOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              onClick={handleCreateList}
+              disabled={createListMutation.isPending}
+              data-testid="button-submit-list"
+            >
+              {createListMutation.isPending ? "Creating..." : "Create List"}
             </Button>
           </DialogFooter>
         </DialogContent>

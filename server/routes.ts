@@ -357,6 +357,17 @@ export async function registerRoutes(
 
   app.post("/api/campaigns", async (req, res) => {
     try {
+      // Validate required fields
+      if (!req.body.name?.trim()) {
+        return res.status(400).json({ error: "Campaign name is required" });
+      }
+      if (!req.body.smtpAccountIds || req.body.smtpAccountIds.length === 0) {
+        return res.status(400).json({ error: "At least one SMTP account is required" });
+      }
+      if (!req.body.listIds || req.body.listIds.length === 0) {
+        return res.status(400).json({ error: "At least one lead list is required" });
+      }
+      
       const data: InsertCampaign = {
         ...req.body,
         createdAt: new Date().toISOString(),
@@ -403,9 +414,31 @@ export async function registerRoutes(
         return res.status(404).json({ error: "Campaign not found" });
       }
 
+      // If campaign has listIds, add leads from those lists as recipients
+      if (campaign.listIds && campaign.listIds.length > 0) {
+        const existingRecipients = await storage.getCampaignRecipients(req.params.id);
+        const existingLeadIds = new Set(existingRecipients.map(r => r.leadId));
+        
+        // Get leads from all selected lists
+        for (const listId of campaign.listIds) {
+          const leadsInList = await storage.getLeadsByListId(listId);
+          for (const lead of leadsInList) {
+            // Skip if already a recipient
+            if (existingLeadIds.has(lead.id)) continue;
+            
+            await storage.createCampaignRecipient({
+              campaignId: req.params.id,
+              leadId: lead.id,
+              status: "pending",
+            });
+            existingLeadIds.add(lead.id);
+          }
+        }
+      }
+
       const recipients = await storage.getCampaignRecipients(req.params.id);
       if (recipients.length === 0) {
-        return res.status(400).json({ error: "No recipients in campaign" });
+        return res.status(400).json({ error: "No recipients in campaign. Make sure the selected lists have contacts." });
       }
 
       let activeSmtpAccounts = await storage.getActiveSmtpAccountsForRotation();
@@ -496,6 +529,82 @@ export async function registerRoutes(
     }
   });
 
+  // Lead Lists
+  app.get("/api/lead-lists", async (req, res) => {
+    try {
+      const lists = await storage.getLeadLists();
+      res.json(lists);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get lead lists" });
+    }
+  });
+
+  app.get("/api/lead-lists/:id", async (req, res) => {
+    try {
+      const list = await storage.getLeadList(req.params.id);
+      if (!list) {
+        return res.status(404).json({ error: "Lead list not found" });
+      }
+      res.json(list);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get lead list" });
+    }
+  });
+
+  app.get("/api/lead-lists/:id/leads", async (req, res) => {
+    try {
+      const leads = await storage.getLeadsByListId(req.params.id);
+      res.json(leads);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get leads for list" });
+    }
+  });
+
+  app.post("/api/lead-lists", async (req, res) => {
+    try {
+      const { name, description } = req.body;
+      if (!name) {
+        return res.status(400).json({ error: "List name is required" });
+      }
+      const list = await storage.createLeadList({
+        name,
+        description: description || null,
+        leadCount: 0,
+        createdAt: new Date().toISOString(),
+      });
+      await logActivity("lead_list", list.id, "created", `Created lead list: ${name}`);
+      res.status(201).json(list);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create lead list" });
+    }
+  });
+
+  app.patch("/api/lead-lists/:id", async (req, res) => {
+    try {
+      const { name, description } = req.body;
+      const list = await storage.updateLeadList(req.params.id, { name, description });
+      if (!list) {
+        return res.status(404).json({ error: "Lead list not found" });
+      }
+      res.json(list);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update lead list" });
+    }
+  });
+
+  app.delete("/api/lead-lists/:id", async (req, res) => {
+    try {
+      const deleted = await storage.deleteLeadList(req.params.id);
+      if (!deleted) {
+        return res.status(404).json({ error: "Lead list not found" });
+      }
+      await logActivity("lead_list", req.params.id, "deleted", "Deleted lead list");
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete lead list" });
+    }
+  });
+
   // Leads
   app.get("/api/leads", async (req, res) => {
     try {
@@ -520,7 +629,7 @@ export async function registerRoutes(
 
   app.post("/api/leads", async (req, res) => {
     try {
-      const { email, firstName, lastName, company, title, phone, tags } = req.body;
+      const { email, firstName, lastName, company, title, phone, tags, listId } = req.body;
       
       if (!email) {
         return res.status(400).json({ error: "Email is required" });
@@ -544,6 +653,7 @@ export async function registerRoutes(
         title: title || null,
         phone: phone || null,
         tags: tags || null,
+        listId: listId || null,
         createdAt: new Date().toISOString(),
         verificationStatus: "pending",
       };
@@ -557,7 +667,7 @@ export async function registerRoutes(
 
   app.post("/api/leads/bulk", async (req, res) => {
     try {
-      const { csvData } = req.body;
+      const { csvData, listId } = req.body;
       if (!csvData) {
         return res.status(400).json({ error: "No CSV data provided" });
       }
@@ -581,6 +691,7 @@ export async function registerRoutes(
           title: row.title || null,
           phone: row.phone || null,
           tags: row.tags || null,
+          listId: listId || null,
           createdAt: new Date().toISOString(),
           verificationStatus: "pending",
         });

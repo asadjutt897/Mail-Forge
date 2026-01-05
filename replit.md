@@ -5,10 +5,11 @@ ColdReach is a comprehensive cold email outreach system built for Windows-style 
 
 ## Core Features
 - **Dashboard**: Overview of email outreach performance with stats and charts
-- **Campaigns**: Create campaigns by selecting email templates and multi-SMTP accounts
+- **Campaigns**: Create campaigns by selecting email templates or sequences and multi-SMTP accounts, targeting specific lead lists
 - **Templates**: Create reusable email templates with personalization variables
 - **Sequences**: Build multi-step drip campaigns with configurable delays
-- **Leads**: Manage contact database with import/export functionality
+- **Leads**: Manage contact database with lead lists for organization
+- **Lead Lists**: Create lists to organize leads by import date or category (e.g., "January 2026 Leads")
 - **Email Verification**: Verify email addresses to improve deliverability
 - **Lead Extractor**: Extract leads from websites, CSV files, or LinkedIn
 - **Analytics**: View campaign performance with charts and export data to CSV
@@ -114,10 +115,13 @@ shared/
 - id, label, host, port, username, password, encryption, fromName, fromEmail, replyTo, dailyLimit, isActive
 
 ### Campaign
-- id, templateId, smtpAccountIds (array), name, subject, htmlContent, textContent, status, scheduledAt, createdAt, sentCount, openCount, clickCount, bounceCount
+- id, templateId, smtpAccountIds (array), listIds (array), name, subject, htmlContent, textContent, status, scheduledAt, createdAt, sentCount, openCount, clickCount, bounceCount
 
 ### Lead
-- id, firstName, lastName, email, company, title, phone, sourceUrl, tags, verificationStatus, createdAt
+- id, firstName, lastName, email, company, title, phone, sourceUrl, tags, verificationStatus, listId (optional), createdAt
+
+### LeadList
+- id, name, description, leadCount, createdAt
 
 ### VerificationJob
 - id, status, total, valid, invalid, risky, createdAt, completedAt

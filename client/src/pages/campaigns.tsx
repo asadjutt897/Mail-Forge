@@ -55,7 +55,7 @@ import {
   Edit,
 } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
-import type { Campaign, SmtpAccount, EmailTemplate, EmailSequence } from "@shared/schema";
+import type { Campaign, SmtpAccount, EmailTemplate, EmailSequence, LeadList } from "@shared/schema";
 
 export default function CampaignsPage() {
   const [, navigate] = useLocation();
@@ -68,6 +68,7 @@ export default function CampaignsPage() {
     templateId: "",
     sequenceId: "",
     smtpAccountIds: [] as string[],
+    listIds: [] as string[],
   });
 
   const { data: campaigns, isLoading } = useQuery<Campaign[]>({
@@ -86,12 +87,25 @@ export default function CampaignsPage() {
     queryKey: ["/api/sequences"],
   });
 
+  const { data: leadLists } = useQuery<LeadList[]>({
+    queryKey: ["/api/lead-lists"],
+  });
+
   const toggleSmtpAccount = (accountId: string) => {
     setNewCampaign(prev => ({
       ...prev,
       smtpAccountIds: prev.smtpAccountIds.includes(accountId)
         ? prev.smtpAccountIds.filter(id => id !== accountId)
         : [...prev.smtpAccountIds, accountId]
+    }));
+  };
+
+  const toggleList = (listId: string) => {
+    setNewCampaign(prev => ({
+      ...prev,
+      listIds: prev.listIds.includes(listId)
+        ? prev.listIds.filter(id => id !== listId)
+        : [...prev.listIds, listId]
     }));
   };
 
@@ -104,6 +118,7 @@ export default function CampaignsPage() {
           campaignType: "template",
           templateId: data.templateId,
           smtpAccountIds: data.smtpAccountIds,
+          listIds: data.listIds,
           subject: selectedTemplate?.subject || "",
           htmlContent: selectedTemplate?.htmlContent || "",
           textContent: selectedTemplate?.textContent || "",
@@ -114,6 +129,7 @@ export default function CampaignsPage() {
           campaignType: "sequence",
           sequenceId: data.sequenceId,
           smtpAccountIds: data.smtpAccountIds,
+          listIds: data.listIds,
         });
       }
     },
@@ -122,7 +138,7 @@ export default function CampaignsPage() {
       queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
       queryClient.invalidateQueries({ queryKey: ["/api/activities"] });
       setIsCreateDialogOpen(false);
-      setNewCampaign({ name: "", campaignType: "template", templateId: "", sequenceId: "", smtpAccountIds: [] });
+      setNewCampaign({ name: "", campaignType: "template", templateId: "", sequenceId: "", smtpAccountIds: [], listIds: [] });
       toast({ title: "Campaign created successfully" });
     },
     onError: () => {
@@ -193,6 +209,10 @@ export default function CampaignsPage() {
     }
     if (newCampaign.smtpAccountIds.length === 0) {
       toast({ title: "Please select at least one SMTP account", variant: "destructive" });
+      return;
+    }
+    if (newCampaign.listIds.length === 0) {
+      toast({ title: "Please select at least one lead list", variant: "destructive" });
       return;
     }
     createMutation.mutate(newCampaign);
@@ -449,6 +469,42 @@ export default function CampaignsPage() {
               {newCampaign.smtpAccountIds.length > 0 && (
                 <p className="text-sm text-muted-foreground">
                   {newCampaign.smtpAccountIds.length} account(s) selected
+                </p>
+              )}
+            </div>
+            <div className="space-y-2">
+              <Label>Target Lead Lists *</Label>
+              <p className="text-sm text-muted-foreground mb-2">
+                Select which lead lists to send this campaign to. Only leads in the selected lists will receive emails.
+              </p>
+              {leadLists?.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  Create lead lists in the Leads page first.
+                </p>
+              ) : (
+                <div className="space-y-2 border rounded-md p-3 max-h-48 overflow-y-auto">
+                  {leadLists?.map((list) => (
+                    <div key={list.id} className="flex items-center gap-3">
+                      <Checkbox
+                        id={`list-${list.id}`}
+                        checked={newCampaign.listIds.includes(list.id)}
+                        onCheckedChange={() => toggleList(list.id)}
+                        data-testid={`checkbox-list-${list.id}`}
+                      />
+                      <label
+                        htmlFor={`list-${list.id}`}
+                        className="text-sm cursor-pointer flex-1"
+                      >
+                        <span className="font-medium">{list.name}</span>
+                        <span className="text-muted-foreground ml-2">({list.leadCount || 0} contacts)</span>
+                      </label>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {newCampaign.listIds.length > 0 && (
+                <p className="text-sm text-muted-foreground">
+                  {newCampaign.listIds.length} list(s) selected
                 </p>
               )}
             </div>
