@@ -312,7 +312,7 @@ export async function processSequenceEnrollments(): Promise<{
 
   for (const enrollment of enrollments) {
     // Check if it's time to send
-    if (new Date(enrollment.nextSendAt) > now) {
+    if (!enrollment.nextSendAt || new Date(enrollment.nextSendAt) > now) {
       continue;
     }
 
@@ -326,7 +326,7 @@ export async function processSequenceEnrollments(): Promise<{
     const steps = await storage.getSequenceSteps(enrollment.sequenceId);
     steps.sort((a, b) => a.stepOrder - b.stepOrder);
 
-    const currentStepIndex = enrollment.currentStep - 1; // currentStep is 1-indexed
+    const currentStepIndex = (enrollment.currentStep || 1) - 1; // currentStep is 1-indexed
     if (currentStepIndex >= steps.length) {
       // All steps completed
       await storage.updateSequenceEnrollment(enrollment.id, { 
@@ -367,6 +367,15 @@ export async function processSequenceEnrollments(): Promise<{
     if (result.success) {
       sent++;
       
+      // Update campaign sentCount for sequence emails
+      const campaigns = await storage.getCampaigns();
+      const sequenceCampaigns = campaigns.filter(c => c.sequenceId === enrollment.sequenceId && c.status === "in_sequence");
+      for (const campaign of sequenceCampaigns) {
+        await storage.updateCampaign(campaign.id, {
+          sentCount: (campaign.sentCount || 0) + 1,
+        });
+      }
+      
       // Check if there are more steps
       const nextStepIndex = currentStepIndex + 1;
       if (nextStepIndex < steps.length) {
@@ -379,16 +388,14 @@ export async function processSequenceEnrollments(): Promise<{
         const nextSendAt = new Date(now.getTime() + delayMs);
         
         await storage.updateSequenceEnrollment(enrollment.id, {
-          currentStep: enrollment.currentStep + 1,
+          currentStep: (enrollment.currentStep || 1) + 1,
           nextSendAt: nextSendAt.toISOString(),
-          lastSentAt: now.toISOString(),
         });
       } else {
         // Sequence completed
         await storage.updateSequenceEnrollment(enrollment.id, {
           status: "completed",
           completedAt: now.toISOString(),
-          lastSentAt: now.toISOString(),
         });
       }
     } else {
