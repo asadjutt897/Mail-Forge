@@ -104,10 +104,11 @@ export default function SettingsPage() {
 
   const verifyMutation = useMutation({
     mutationFn: async (data: typeof newAccount & { testEmail?: string }) => {
-      return apiRequest("POST", "/api/smtp/verify", {
+      const response = await apiRequest("POST", "/api/smtp/verify", {
         ...data,
         testEmail: testEmailAddress || undefined,
       });
+      return response.json() as Promise<SmtpVerificationResult>;
     },
     onSuccess: (result: SmtpVerificationResult) => {
       setVerification({ isVerifying: false, result });
