@@ -102,8 +102,11 @@ export default function CampaignDetailPage() {
       queryClient.invalidateQueries({ queryKey: ["/api/activities"] });
       toast({ title: "Campaign started" });
     },
-    onError: () => {
-      toast({ title: "Failed to start campaign", variant: "destructive" });
+    onError: (error: Error) => {
+      const message = error.message.includes(":") 
+        ? error.message.split(": ").slice(1).join(": ").replace(/[{}"]/g, "").trim()
+        : error.message;
+      toast({ title: "Failed to start campaign", description: message, variant: "destructive" });
     },
   });
 
