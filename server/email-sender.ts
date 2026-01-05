@@ -392,11 +392,24 @@ export async function processSequenceEnrollments(): Promise<{
           nextSendAt: nextSendAt.toISOString(),
         });
       } else {
-        // Sequence completed
+        // Sequence completed for this lead
         await storage.updateSequenceEnrollment(enrollment.id, {
           status: "completed",
           completedAt: now.toISOString(),
         });
+        
+        // Check if all enrollments for this sequence are now completed
+        const allEnrollments = await storage.getSequenceEnrollments(enrollment.sequenceId);
+        const activeEnrollments = allEnrollments.filter(e => e.status === "active");
+        
+        if (activeEnrollments.length === 0) {
+          // All enrollments completed - mark associated campaigns as completed
+          for (const campaign of sequenceCampaigns) {
+            await storage.updateCampaign(campaign.id, {
+              status: "completed",
+            });
+          }
+        }
       }
     } else {
       failed++;
