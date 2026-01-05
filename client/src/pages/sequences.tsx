@@ -60,8 +60,9 @@ export default function SequencesPage() {
       resetForm();
       toast({ title: "Sequence created successfully" });
     },
-    onError: () => {
-      toast({ title: "Failed to create sequence", variant: "destructive" });
+    onError: (error: Error) => {
+      console.error("Sequence creation error:", error);
+      toast({ title: "Failed to create sequence", description: error.message, variant: "destructive" });
     },
   });
 

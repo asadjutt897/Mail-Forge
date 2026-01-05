@@ -1147,6 +1147,9 @@ export async function registerRoutes(
   app.post("/api/sequences", async (req, res) => {
     try {
       const { steps, ...sequenceData } = req.body;
+      console.log("Creating sequence with data:", JSON.stringify(sequenceData, null, 2));
+      console.log("Steps:", JSON.stringify(steps, null, 2));
+      
       const sequence = await storage.createEmailSequence({
         ...sequenceData,
         createdAt: new Date().toISOString(),
@@ -1165,7 +1168,8 @@ export async function registerRoutes(
       await logActivity("sequence", sequence.id, "Created sequence", sequence.name);
       res.json(sequence);
     } catch (error) {
-      res.status(500).json({ error: "Failed to create sequence" });
+      console.error("Failed to create sequence:", error);
+      res.status(500).json({ error: "Failed to create sequence", details: String(error) });
     }
   });
 
