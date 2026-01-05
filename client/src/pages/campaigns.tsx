@@ -55,7 +55,7 @@ import {
   Edit,
 } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
-import type { Campaign, SmtpAccount, EmailTemplate } from "@shared/schema";
+import type { Campaign, SmtpAccount, EmailTemplate, EmailSequence } from "@shared/schema";
 
 export default function CampaignsPage() {
   const [, navigate] = useLocation();
@@ -64,7 +64,9 @@ export default function CampaignsPage() {
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
   const [newCampaign, setNewCampaign] = useState({
     name: "",
+    campaignType: "template" as "template" | "sequence",
     templateId: "",
+    sequenceId: "",
     smtpAccountIds: [] as string[],
   });
 
@@ -80,6 +82,10 @@ export default function CampaignsPage() {
     queryKey: ["/api/templates"],
   });
 
+  const { data: sequences } = useQuery<EmailSequence[]>({
+    queryKey: ["/api/sequences"],
+  });
+
   const toggleSmtpAccount = (accountId: string) => {
     setNewCampaign(prev => ({
       ...prev,
@@ -91,22 +97,32 @@ export default function CampaignsPage() {
 
   const createMutation = useMutation({
     mutationFn: async (data: typeof newCampaign) => {
-      const selectedTemplate = templates?.find(t => t.id === data.templateId);
-      return apiRequest("POST", "/api/campaigns", {
-        name: data.name,
-        templateId: data.templateId,
-        smtpAccountIds: data.smtpAccountIds,
-        subject: selectedTemplate?.subject || "",
-        htmlContent: selectedTemplate?.htmlContent || "",
-        textContent: selectedTemplate?.textContent || "",
-      });
+      if (data.campaignType === "template") {
+        const selectedTemplate = templates?.find(t => t.id === data.templateId);
+        return apiRequest("POST", "/api/campaigns", {
+          name: data.name,
+          campaignType: "template",
+          templateId: data.templateId,
+          smtpAccountIds: data.smtpAccountIds,
+          subject: selectedTemplate?.subject || "",
+          htmlContent: selectedTemplate?.htmlContent || "",
+          textContent: selectedTemplate?.textContent || "",
+        });
+      } else {
+        return apiRequest("POST", "/api/campaigns", {
+          name: data.name,
+          campaignType: "sequence",
+          sequenceId: data.sequenceId,
+          smtpAccountIds: data.smtpAccountIds,
+        });
+      }
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/campaigns"] });
       queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
       queryClient.invalidateQueries({ queryKey: ["/api/activities"] });
       setIsCreateDialogOpen(false);
-      setNewCampaign({ name: "", templateId: "", smtpAccountIds: [] });
+      setNewCampaign({ name: "", campaignType: "template", templateId: "", sequenceId: "", smtpAccountIds: [] });
       toast({ title: "Campaign created successfully" });
     },
     onError: () => {
@@ -167,8 +183,12 @@ export default function CampaignsPage() {
       toast({ title: "Please enter a campaign name", variant: "destructive" });
       return;
     }
-    if (!newCampaign.templateId) {
+    if (newCampaign.campaignType === "template" && !newCampaign.templateId) {
       toast({ title: "Please select a template", variant: "destructive" });
+      return;
+    }
+    if (newCampaign.campaignType === "sequence" && !newCampaign.sequenceId) {
+      toast({ title: "Please select a sequence", variant: "destructive" });
       return;
     }
     if (newCampaign.smtpAccountIds.length === 0) {
@@ -305,7 +325,7 @@ export default function CampaignsPage() {
           <DialogHeader>
             <DialogTitle>Create New Campaign</DialogTitle>
             <DialogDescription>
-              Set up a new email campaign. Select a template and the SMTP accounts to use for sending.
+              Set up a new email campaign. Choose between a single email or a multi-step sequence.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-4">
@@ -320,32 +340,82 @@ export default function CampaignsPage() {
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="template">Email Template *</Label>
+              <Label>Campaign Type *</Label>
               <Select
-                value={newCampaign.templateId}
-                onValueChange={(value) => setNewCampaign({ ...newCampaign, templateId: value })}
+                value={newCampaign.campaignType}
+                onValueChange={(value: "template" | "sequence") => setNewCampaign({ ...newCampaign, campaignType: value, templateId: "", sequenceId: "" })}
               >
-                <SelectTrigger id="template" data-testid="select-template">
-                  <SelectValue placeholder="Select a template" />
+                <SelectTrigger data-testid="select-campaign-type">
+                  <SelectValue placeholder="Select campaign type" />
                 </SelectTrigger>
                 <SelectContent>
-                  {templates?.length === 0 ? (
-                    <SelectItem value="no-templates" disabled>No templates available</SelectItem>
-                  ) : (
-                    templates?.map((template) => (
-                      <SelectItem key={template.id} value={template.id}>
-                        {template.name} - {template.subject}
-                      </SelectItem>
-                    ))
-                  )}
+                  <SelectItem value="template">Single Email (Template)</SelectItem>
+                  <SelectItem value="sequence">Multi-Step (Sequence)</SelectItem>
                 </SelectContent>
               </Select>
-              {templates?.length === 0 && (
-                <p className="text-sm text-muted-foreground">
-                  Create templates in the Templates page first.
-                </p>
-              )}
+              <p className="text-sm text-muted-foreground">
+                {newCampaign.campaignType === "template" 
+                  ? "Send a single email to all recipients"
+                  : "Send a series of emails over time (drip campaign)"}
+              </p>
             </div>
+            {newCampaign.campaignType === "template" ? (
+              <div className="space-y-2">
+                <Label htmlFor="template">Email Template *</Label>
+                <Select
+                  value={newCampaign.templateId}
+                  onValueChange={(value) => setNewCampaign({ ...newCampaign, templateId: value })}
+                >
+                  <SelectTrigger id="template" data-testid="select-template">
+                    <SelectValue placeholder="Select a template" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {templates?.length === 0 ? (
+                      <SelectItem value="no-templates" disabled>No templates available</SelectItem>
+                    ) : (
+                      templates?.map((template) => (
+                        <SelectItem key={template.id} value={template.id}>
+                          {template.name} - {template.subject}
+                        </SelectItem>
+                      ))
+                    )}
+                  </SelectContent>
+                </Select>
+                {templates?.length === 0 && (
+                  <p className="text-sm text-muted-foreground">
+                    Create templates in the Templates page first.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <Label htmlFor="sequence">Email Sequence *</Label>
+                <Select
+                  value={newCampaign.sequenceId}
+                  onValueChange={(value) => setNewCampaign({ ...newCampaign, sequenceId: value })}
+                >
+                  <SelectTrigger id="sequence" data-testid="select-sequence">
+                    <SelectValue placeholder="Select a sequence" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {sequences?.length === 0 ? (
+                      <SelectItem value="no-sequences" disabled>No sequences available</SelectItem>
+                    ) : (
+                      sequences?.map((sequence) => (
+                        <SelectItem key={sequence.id} value={sequence.id}>
+                          {sequence.name}
+                        </SelectItem>
+                      ))
+                    )}
+                  </SelectContent>
+                </Select>
+                {sequences?.length === 0 && (
+                  <p className="text-sm text-muted-foreground">
+                    Create sequences in the Sequences page first.
+                  </p>
+                )}
+              </div>
+            )}
             <div className="space-y-2">
               <Label>SMTP Accounts *</Label>
               <p className="text-sm text-muted-foreground mb-2">

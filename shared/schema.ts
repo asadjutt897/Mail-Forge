@@ -38,7 +38,9 @@ export const campaigns = pgTable("campaigns", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   smtpAccountId: varchar("smtp_account_id"),
   smtpAccountIds: text("smtp_account_ids").array(), // Array of selected SMTP account IDs for this campaign
-  templateId: varchar("template_id"), // Reference to email template
+  templateId: varchar("template_id"), // Reference to email template (for single email campaigns)
+  sequenceId: varchar("sequence_id"), // Reference to email sequence (for drip campaigns)
+  campaignType: text("campaign_type").default("template"), // "template" or "sequence"
   name: text("name").notNull(),
   subject: text("subject"), // Can be null if using template
   htmlContent: text("html_content"),
