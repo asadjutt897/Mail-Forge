@@ -31,15 +31,13 @@ echo [OK] npm found:
 npm --version
 echo.
 
-:: Check for .env file
+:: Create .env file for local SQLite mode
 if not exist ".env" (
     echo Creating .env file...
-    echo DATABASE_URL=postgresql://postgres:YOUR_PASSWORD@localhost:5432/coldreach> .env
-    echo SESSION_SECRET=coldreach-secret-key-change-this-in-production>> .env
+    echo USE_SQLITE=true> .env
+    echo SESSION_SECRET=coldreach-local-secret-key>> .env
     echo NODE_ENV=production>> .env
     echo PORT=5000>> .env
-    echo.
-    echo [!] IMPORTANT: Edit the .env file and update YOUR_PASSWORD with your PostgreSQL password
     echo.
 )
 
@@ -58,27 +56,18 @@ echo [OK] Dependencies installed successfully!
 echo.
 
 echo ============================================
-echo    Setting Up Database...
+echo    Setting Up Local Database...
 echo ============================================
 echo.
-echo Make sure PostgreSQL is running and you have created a database called 'coldreach'
-echo.
-set /p confirm="Have you set up PostgreSQL and updated .env with your password? (y/n): "
-if /i not "%confirm%"=="y" (
-    echo Please set up PostgreSQL first, then run this script again.
-    pause
-    exit /b 1
-)
-
-call npm run db:push
+echo Creating local SQLite database (no password needed)...
+call npx drizzle-kit push --config=drizzle-sqlite.config.ts
 if %errorlevel% neq 0 (
     echo ERROR: Failed to set up database!
-    echo Make sure PostgreSQL is running and the connection details in .env are correct.
     pause
     exit /b 1
 )
 echo.
-echo [OK] Database set up successfully!
+echo [OK] Local database created: coldreach.db
 echo.
 
 echo ============================================
@@ -98,6 +87,9 @@ echo.
 echo ============================================
 echo    Setup Complete!
 echo ============================================
+echo.
+echo Your data is stored locally in: coldreach.db
+echo No passwords or external database needed!
 echo.
 echo To start the application, double-click: start.bat
 echo To stop the application, double-click: stop.bat

@@ -2,22 +2,15 @@
 
 ## Prerequisites
 
-Before you begin, you need to install the following on your Windows computer:
+You only need **ONE thing** installed on your Windows computer:
 
-### 1. Install Node.js
+### Install Node.js
 1. Go to https://nodejs.org/
 2. Download the **LTS version** (recommended)
 3. Run the installer and follow the prompts
 4. Restart your computer after installation
 
-### 2. Install PostgreSQL (Database)
-1. Go to https://www.postgresql.org/download/windows/
-2. Download and run the installer
-3. During installation:
-   - Remember the password you set for the postgres user
-   - Keep the default port (5432)
-4. After installation, open **pgAdmin** (installed with PostgreSQL)
-5. Create a new database called `coldreach`
+That's it! No database installation needed - everything is stored locally in a file.
 
 ## Quick Setup (Using Scripts)
 
@@ -27,15 +20,19 @@ Before you begin, you need to install the following on your Windows computer:
 3. Extract the zip file to a folder on your computer (e.g., `C:\ColdReach`)
 
 ### Step 2: First Time Setup
-1. Double-click **install.bat**
-2. Follow the prompts
-3. When asked, edit the `.env` file and replace `YOUR_PASSWORD` with your PostgreSQL password
+Double-click **install.bat** and wait for it to complete.
 
 ### Step 3: Start the Application
 Double-click **start.bat** - your browser will open automatically!
 
 ### Step 4: Stop the Application
 Double-click **stop.bat** to shut down the server.
+
+---
+
+## Your Data
+
+All your data (leads, campaigns, SMTP settings, etc.) is stored locally in a file called `coldreach.db` in your project folder. No external database or passwords needed!
 
 ---
 
@@ -52,25 +49,22 @@ If the scripts don't work, follow these manual steps:
    ```
 
 ### Step 2: Install Dependencies
-Run this command:
 ```
 npm install
 ```
 
-### Step 3: Set Up Environment Variables
-Create a file called `.env` in the project folder with this content:
+### Step 3: Create Environment File
+Create a file called `.env` with this content:
 ```
-DATABASE_URL=postgresql://postgres:YOUR_PASSWORD@localhost:5432/coldreach
-SESSION_SECRET=your-secret-key-here-make-it-long-and-random
+USE_SQLITE=true
+SESSION_SECRET=your-secret-key
 NODE_ENV=production
 PORT=5000
 ```
-Replace `YOUR_PASSWORD` with your PostgreSQL password.
 
 ### Step 4: Set Up the Database
-Run this command to create the database tables:
 ```
-npm run db:push
+npx drizzle-kit push --config=drizzle-sqlite.config.ts
 ```
 
 ### Step 5: Build the Application

@@ -154,3 +154,9 @@ Follows Fluent Design principles with:
 
 ## Local Windows Setup
 See `LOCAL_SETUP.md` for instructions on running this application locally on a Windows computer. The app can be downloaded and run locally with Node.js and PostgreSQL installed.
+
+## Database Configuration
+- **On Replit**: Uses PostgreSQL (automatic, via DATABASE_URL)
+- **Local/Windows**: Uses SQLite (automatic when no DATABASE_URL, stores data in `coldreach.db` file)
+
+The app automatically detects which database to use - no configuration needed.
