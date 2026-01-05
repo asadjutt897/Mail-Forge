@@ -271,6 +271,9 @@ export default function SettingsPage() {
         },
       });
       setWizardStep("complete");
+    } else {
+      setVerification({ isVerifying: false, result: null });
+      setWizardStep("verify");
     }
     setIsCreateDialogOpen(true);
   };
