@@ -1,16 +1,855 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
+import nodemailer from "nodemailer";
+import type { 
+  InsertSmtpAccount, 
+  InsertCampaign, 
+  InsertLead,
+  InsertCampaignRecipient,
+  InsertVerificationJob,
+  InsertVerificationResult,
+  InsertLeadExtractionJob,
+  InsertTrackingEvent,
+  InsertActivityLog
+} from "@shared/schema";
+
+// Helper to log activity
+async function logActivity(entityType: string, entityId: string | null, action: string, description?: string) {
+  await storage.createActivityLog({
+    entityType,
+    entityId,
+    action,
+    description,
+    createdAt: new Date().toISOString(),
+  });
+}
+
+// Simple email verification (check format and MX records simulation)
+function verifyEmail(email: string): { status: "valid" | "invalid" | "risky"; reason: string; score: number } {
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  if (!emailRegex.test(email)) {
+    return { status: "invalid", reason: "Invalid email format", score: 0 };
+  }
+
+  const domain = email.split("@")[1].toLowerCase();
+  
+  // Check for disposable/temporary email domains
+  const disposableDomains = ["tempmail.com", "throwaway.com", "mailinator.com", "guerrillamail.com"];
+  if (disposableDomains.includes(domain)) {
+    return { status: "invalid", reason: "Disposable email domain", score: 10 };
+  }
+
+  // Check for common typos
+  const typoPatterns = ["gmial.com", "gmal.com", "hotmal.com", "yahooo.com"];
+  if (typoPatterns.includes(domain)) {
+    return { status: "risky", reason: "Possible domain typo", score: 40 };
+  }
+
+  // Check for role-based emails
+  const roleBasedPrefixes = ["info@", "admin@", "support@", "sales@", "contact@", "noreply@"];
+  if (roleBasedPrefixes.some((prefix) => email.toLowerCase().startsWith(prefix))) {
+    return { status: "risky", reason: "Role-based email address", score: 60 };
+  }
+
+  // For demo purposes, mark most emails as valid
+  return { status: "valid", reason: "Email appears valid", score: 95 };
+}
+
+// Simple URL email extraction
+function extractEmailsFromText(text: string): string[] {
+  const emailRegex = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
+  const matches = text.match(emailRegex) || [];
+  return [...new Set(matches)]; // Remove duplicates
+}
+
+// Parse CSV data
+function parseCSV(csvData: string): Array<Record<string, string>> {
+  const lines = csvData.trim().split("\n");
+  if (lines.length < 2) return [];
+
+  const headers = lines[0].split(",").map((h) => h.trim().toLowerCase());
+  const results: Array<Record<string, string>> = [];
+
+  for (let i = 1; i < lines.length; i++) {
+    const values = lines[i].split(",").map((v) => v.trim());
+    const row: Record<string, string> = {};
+    headers.forEach((header, index) => {
+      if (values[index]) {
+        row[header] = values[index];
+      }
+    });
+    if (row.email) {
+      results.push(row);
+    }
+  }
+
+  return results;
+}
 
 export async function registerRoutes(
   httpServer: Server,
   app: Express
 ): Promise<Server> {
-  // put application routes here
-  // prefix all routes with /api
+  // Dashboard stats
+  app.get("/api/stats", async (req, res) => {
+    try {
+      const stats = await storage.getDashboardStats();
+      res.json(stats);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get stats" });
+    }
+  });
 
-  // use storage to perform CRUD operations on the storage interface
-  // e.g. storage.insertUser(user) or storage.getUserByUsername(username)
+  // Activity logs
+  app.get("/api/activities", async (req, res) => {
+    try {
+      const activities = await storage.getActivityLogs(50);
+      res.json(activities);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get activities" });
+    }
+  });
+
+  // Helper to mask sensitive data
+  function maskSmtpAccount(account: any) {
+    return {
+      ...account,
+      password: account.password ? "********" : "",
+    };
+  }
+
+  // SMTP Accounts
+  app.get("/api/smtp-accounts", async (req, res) => {
+    try {
+      const accounts = await storage.getSmtpAccounts();
+      res.json(accounts.map(maskSmtpAccount));
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get SMTP accounts" });
+    }
+  });
+
+  app.get("/api/smtp-accounts/:id", async (req, res) => {
+    try {
+      const account = await storage.getSmtpAccount(req.params.id);
+      if (!account) {
+        return res.status(404).json({ error: "SMTP account not found" });
+      }
+      res.json(maskSmtpAccount(account));
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get SMTP account" });
+    }
+  });
+
+  app.post("/api/smtp-accounts", async (req, res) => {
+    try {
+      const { label, host, port, username, password, encryption, fromName, fromEmail, replyTo, dailyLimit, isActive } = req.body;
+      
+      if (!label || !host || !username || !fromEmail) {
+        return res.status(400).json({ error: "Label, host, username, and from email are required" });
+      }
+      
+      const data: InsertSmtpAccount = {
+        label,
+        host,
+        port: port || 587,
+        username,
+        password: password || "",
+        encryption: encryption || "tls",
+        fromName: fromName || "",
+        fromEmail,
+        replyTo,
+        dailyLimit: dailyLimit || 500,
+        isActive: isActive ?? true,
+      };
+      const account = await storage.createSmtpAccount(data);
+      await logActivity("smtp", account.id, "Created SMTP account", account.label);
+      res.json(maskSmtpAccount(account));
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create SMTP account" });
+    }
+  });
+
+  app.patch("/api/smtp-accounts/:id", async (req, res) => {
+    try {
+      const existing = await storage.getSmtpAccount(req.params.id);
+      if (!existing) {
+        return res.status(404).json({ error: "SMTP account not found" });
+      }
+      
+      // Only update password if a new one is provided and it's not the masked value
+      const updateData = { ...req.body };
+      if (updateData.password === "********" || !updateData.password) {
+        delete updateData.password;
+      }
+      
+      const account = await storage.updateSmtpAccount(req.params.id, updateData);
+      await logActivity("smtp", account!.id, "Updated SMTP account", account!.label);
+      res.json(maskSmtpAccount(account));
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update SMTP account" });
+    }
+  });
+
+  app.delete("/api/smtp-accounts/:id", async (req, res) => {
+    try {
+      const success = await storage.deleteSmtpAccount(req.params.id);
+      if (!success) {
+        return res.status(404).json({ error: "SMTP account not found" });
+      }
+      await logActivity("smtp", req.params.id, "Deleted SMTP account");
+      res.json({ success: true });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete SMTP account" });
+    }
+  });
+
+  app.post("/api/smtp-accounts/:id/test", async (req, res) => {
+    try {
+      const account = await storage.getSmtpAccount(req.params.id);
+      if (!account) {
+        return res.status(404).json({ error: "SMTP account not found" });
+      }
+
+      const transporter = nodemailer.createTransport({
+        host: account.host,
+        port: account.port,
+        secure: account.encryption === "ssl",
+        auth: {
+          user: account.username,
+          pass: account.password,
+        },
+        tls: account.encryption === "tls" ? { rejectUnauthorized: false } : undefined,
+      });
+
+      try {
+        await transporter.verify();
+        res.json({ success: true, message: "SMTP connection successful" });
+      } catch (smtpError: any) {
+        res.json({ success: false, error: smtpError.message || "Connection failed" });
+      }
+    } catch (error) {
+      res.status(500).json({ error: "Failed to test SMTP account" });
+    }
+  });
+
+  // Campaigns
+  app.get("/api/campaigns", async (req, res) => {
+    try {
+      const campaigns = await storage.getCampaigns();
+      res.json(campaigns);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get campaigns" });
+    }
+  });
+
+  app.get("/api/campaigns/:id", async (req, res) => {
+    try {
+      const campaign = await storage.getCampaign(req.params.id);
+      if (!campaign) {
+        return res.status(404).json({ error: "Campaign not found" });
+      }
+      res.json(campaign);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get campaign" });
+    }
+  });
+
+  app.post("/api/campaigns", async (req, res) => {
+    try {
+      const data: InsertCampaign = {
+        ...req.body,
+        createdAt: new Date().toISOString(),
+        status: "draft",
+      };
+      const campaign = await storage.createCampaign(data);
+      await logActivity("campaign", campaign.id, "Created campaign", campaign.name);
+      res.json(campaign);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create campaign" });
+    }
+  });
+
+  app.patch("/api/campaigns/:id", async (req, res) => {
+    try {
+      const campaign = await storage.updateCampaign(req.params.id, req.body);
+      if (!campaign) {
+        return res.status(404).json({ error: "Campaign not found" });
+      }
+      await logActivity("campaign", campaign.id, "Updated campaign", campaign.name);
+      res.json(campaign);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update campaign" });
+    }
+  });
+
+  app.delete("/api/campaigns/:id", async (req, res) => {
+    try {
+      const success = await storage.deleteCampaign(req.params.id);
+      if (!success) {
+        return res.status(404).json({ error: "Campaign not found" });
+      }
+      await logActivity("campaign", req.params.id, "Deleted campaign");
+      res.json({ success: true });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete campaign" });
+    }
+  });
+
+  app.post("/api/campaigns/:id/start", async (req, res) => {
+    try {
+      const campaign = await storage.getCampaign(req.params.id);
+      if (!campaign) {
+        return res.status(404).json({ error: "Campaign not found" });
+      }
+
+      // Get recipients
+      const recipients = await storage.getCampaignRecipients(req.params.id);
+      if (recipients.length === 0) {
+        return res.status(400).json({ error: "No recipients in campaign" });
+      }
+
+      // Get SMTP account
+      if (!campaign.smtpAccountId) {
+        return res.status(400).json({ error: "No SMTP account configured" });
+      }
+
+      const smtpAccount = await storage.getSmtpAccount(campaign.smtpAccountId);
+      if (!smtpAccount) {
+        return res.status(400).json({ error: "SMTP account not found" });
+      }
+
+      // Update campaign status
+      await storage.updateCampaign(req.params.id, { status: "sending" });
+
+      // Create transporter
+      const transporter = nodemailer.createTransport({
+        host: smtpAccount.host,
+        port: smtpAccount.port,
+        secure: smtpAccount.encryption === "ssl",
+        auth: {
+          user: smtpAccount.username,
+          pass: smtpAccount.password,
+        },
+        tls: smtpAccount.encryption === "tls" ? { rejectUnauthorized: false } : undefined,
+      });
+
+      // Send emails (simplified - in production this would be queued)
+      let sentCount = 0;
+      let bounceCount = 0;
+
+      for (const recipient of recipients) {
+        if (recipient.status !== "pending") continue;
+
+        const lead = await storage.getLead(recipient.leadId);
+        if (!lead) continue;
+
+        try {
+          await transporter.sendMail({
+            from: `"${smtpAccount.fromName}" <${smtpAccount.fromEmail}>`,
+            to: lead.email,
+            subject: campaign.subject,
+            html: campaign.htmlContent || undefined,
+            text: campaign.textContent || undefined,
+            replyTo: smtpAccount.replyTo || undefined,
+          });
+
+          await storage.updateCampaignRecipient(recipient.id, {
+            status: "sent",
+            sendAttemptedAt: new Date().toISOString(),
+          });
+          sentCount++;
+        } catch (error) {
+          await storage.updateCampaignRecipient(recipient.id, {
+            status: "bounced",
+            sendAttemptedAt: new Date().toISOString(),
+            bounceReason: "Delivery failed",
+          });
+          bounceCount++;
+        }
+      }
+
+      // Update campaign stats
+      await storage.updateCampaign(req.params.id, {
+        status: "completed",
+        sentCount: (campaign.sentCount || 0) + sentCount,
+        bounceCount: (campaign.bounceCount || 0) + bounceCount,
+      });
+
+      await logActivity("campaign", req.params.id, "Started campaign", `Sent: ${sentCount}, Bounced: ${bounceCount}`);
+      
+      res.json({ success: true, sentCount, bounceCount });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to start campaign" });
+    }
+  });
+
+  app.post("/api/campaigns/:id/pause", async (req, res) => {
+    try {
+      const campaign = await storage.updateCampaign(req.params.id, { status: "paused" });
+      if (!campaign) {
+        return res.status(404).json({ error: "Campaign not found" });
+      }
+      await logActivity("campaign", campaign.id, "Paused campaign", campaign.name);
+      res.json(campaign);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to pause campaign" });
+    }
+  });
+
+  // Campaign Recipients
+  app.get("/api/campaigns/:id/recipients", async (req, res) => {
+    try {
+      const recipients = await storage.getCampaignRecipients(req.params.id);
+      // Enrich with lead data
+      const enriched = await Promise.all(
+        recipients.map(async (recipient) => {
+          const lead = await storage.getLead(recipient.leadId);
+          return { ...recipient, lead };
+        })
+      );
+      res.json(enriched);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get recipients" });
+    }
+  });
+
+  app.post("/api/campaigns/:id/recipients", async (req, res) => {
+    try {
+      const { leadIds } = req.body;
+      if (!Array.isArray(leadIds) || leadIds.length === 0) {
+        return res.status(400).json({ error: "No leads provided" });
+      }
+
+      const created = [];
+      for (const leadId of leadIds) {
+        const recipient = await storage.createCampaignRecipient({
+          campaignId: req.params.id,
+          leadId,
+          status: "pending",
+        });
+        created.push(recipient);
+      }
+
+      await logActivity("campaign", req.params.id, "Added recipients", `${created.length} recipients added`);
+      res.json({ count: created.length, recipients: created });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to add recipients" });
+    }
+  });
+
+  // Leads
+  app.get("/api/leads", async (req, res) => {
+    try {
+      const leads = await storage.getLeads();
+      res.json(leads);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get leads" });
+    }
+  });
+
+  app.get("/api/leads/:id", async (req, res) => {
+    try {
+      const lead = await storage.getLead(req.params.id);
+      if (!lead) {
+        return res.status(404).json({ error: "Lead not found" });
+      }
+      res.json(lead);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get lead" });
+    }
+  });
+
+  app.post("/api/leads", async (req, res) => {
+    try {
+      const { email, firstName, lastName, company, title, phone, tags } = req.body;
+      
+      if (!email) {
+        return res.status(400).json({ error: "Email is required" });
+      }
+      
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!emailRegex.test(email)) {
+        return res.status(400).json({ error: "Invalid email format" });
+      }
+      
+      const existing = await storage.getLeadByEmail(email);
+      if (existing) {
+        return res.status(400).json({ error: "Lead with this email already exists" });
+      }
+      
+      const data: InsertLead = {
+        email,
+        firstName: firstName || null,
+        lastName: lastName || null,
+        company: company || null,
+        title: title || null,
+        phone: phone || null,
+        tags: tags || null,
+        createdAt: new Date().toISOString(),
+        verificationStatus: "pending",
+      };
+      const lead = await storage.createLead(data);
+      await logActivity("lead", lead.id, "Created lead", lead.email);
+      res.json(lead);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create lead" });
+    }
+  });
+
+  app.post("/api/leads/bulk", async (req, res) => {
+    try {
+      const { csvData } = req.body;
+      if (!csvData) {
+        return res.status(400).json({ error: "No CSV data provided" });
+      }
+
+      const parsed = parseCSV(csvData);
+      if (parsed.length === 0) {
+        return res.status(400).json({ error: "No valid data found in CSV" });
+      }
+
+      const leads = [];
+      for (const row of parsed) {
+        // Check for duplicate
+        const existing = await storage.getLeadByEmail(row.email);
+        if (existing) continue;
+
+        const lead = await storage.createLead({
+          email: row.email,
+          firstName: row.firstname || row.first_name || null,
+          lastName: row.lastname || row.last_name || null,
+          company: row.company || null,
+          title: row.title || null,
+          phone: row.phone || null,
+          tags: row.tags || null,
+          createdAt: new Date().toISOString(),
+          verificationStatus: "pending",
+        });
+        leads.push(lead);
+      }
+
+      await logActivity("lead", null, "Bulk imported leads", `${leads.length} leads imported`);
+      res.json({ count: leads.length, leads });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to import leads" });
+    }
+  });
+
+  app.patch("/api/leads/:id", async (req, res) => {
+    try {
+      const lead = await storage.updateLead(req.params.id, req.body);
+      if (!lead) {
+        return res.status(404).json({ error: "Lead not found" });
+      }
+      await logActivity("lead", lead.id, "Updated lead", lead.email);
+      res.json(lead);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update lead" });
+    }
+  });
+
+  app.delete("/api/leads/:id", async (req, res) => {
+    try {
+      const success = await storage.deleteLead(req.params.id);
+      if (!success) {
+        return res.status(404).json({ error: "Lead not found" });
+      }
+      await logActivity("lead", req.params.id, "Deleted lead");
+      res.json({ success: true });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete lead" });
+    }
+  });
+
+  // Verification Jobs
+  app.get("/api/verifications", async (req, res) => {
+    try {
+      const jobs = await storage.getVerificationJobs();
+      res.json(jobs);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get verification jobs" });
+    }
+  });
+
+  app.get("/api/verifications/:id", async (req, res) => {
+    try {
+      const job = await storage.getVerificationJob(req.params.id);
+      if (!job) {
+        return res.status(404).json({ error: "Verification job not found" });
+      }
+      res.json(job);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get verification job" });
+    }
+  });
+
+  app.get("/api/verifications/:id/results", async (req, res) => {
+    try {
+      const results = await storage.getVerificationResults(req.params.id);
+      res.json(results);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get verification results" });
+    }
+  });
+
+  app.post("/api/verifications", async (req, res) => {
+    try {
+      const { leadIds } = req.body;
+      if (!Array.isArray(leadIds) || leadIds.length === 0) {
+        return res.status(400).json({ error: "No leads provided" });
+      }
+
+      // Create job
+      const job = await storage.createVerificationJob({
+        status: "running",
+        total: leadIds.length,
+        valid: 0,
+        invalid: 0,
+        risky: 0,
+        createdAt: new Date().toISOString(),
+      });
+
+      // Process verifications (synchronously for MVP)
+      let valid = 0;
+      let invalid = 0;
+      let risky = 0;
+
+      for (const leadId of leadIds) {
+        const lead = await storage.getLead(leadId);
+        if (!lead) continue;
+
+        const result = verifyEmail(lead.email);
+
+        await storage.createVerificationResult({
+          jobId: job.id,
+          leadId,
+          email: lead.email,
+          status: result.status,
+          reason: result.reason,
+          score: result.score,
+        });
+
+        // Update lead status
+        await storage.updateLead(leadId, { verificationStatus: result.status });
+
+        if (result.status === "valid") valid++;
+        else if (result.status === "invalid") invalid++;
+        else risky++;
+      }
+
+      // Update job
+      await storage.updateVerificationJob(job.id, {
+        status: "completed",
+        valid,
+        invalid,
+        risky,
+        completedAt: new Date().toISOString(),
+      });
+
+      await logActivity("verification", job.id, "Completed verification", `Valid: ${valid}, Invalid: ${invalid}, Risky: ${risky}`);
+
+      const updatedJob = await storage.getVerificationJob(job.id);
+      res.json(updatedJob);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to start verification" });
+    }
+  });
+
+  // Lead Extraction
+  app.get("/api/lead-extractor", async (req, res) => {
+    try {
+      const jobs = await storage.getLeadExtractionJobs();
+      res.json(jobs);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get extraction jobs" });
+    }
+  });
+
+  app.get("/api/lead-extractor/:id", async (req, res) => {
+    try {
+      const job = await storage.getLeadExtractionJob(req.params.id);
+      if (!job) {
+        return res.status(404).json({ error: "Extraction job not found" });
+      }
+      res.json(job);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get extraction job" });
+    }
+  });
+
+  app.post("/api/lead-extractor", async (req, res) => {
+    try {
+      const { sourceType, sourceValue } = req.body;
+      if (!sourceType || !sourceValue) {
+        return res.status(400).json({ error: "Source type and value required" });
+      }
+
+      // Create job
+      const job = await storage.createLeadExtractionJob({
+        sourceType,
+        sourceValue,
+        status: "running",
+        totalFound: 0,
+        createdAt: new Date().toISOString(),
+      });
+
+      let extractedLeads: InsertLead[] = [];
+
+      if (sourceType === "csv") {
+        // Parse CSV
+        const parsed = parseCSV(sourceValue);
+        for (const row of parsed) {
+          extractedLeads.push({
+            email: row.email,
+            firstName: row.firstname || row.first_name || null,
+            lastName: row.lastname || row.last_name || null,
+            company: row.company || null,
+            title: row.title || null,
+            phone: row.phone || null,
+            sourceUrl: "CSV Import",
+            createdAt: new Date().toISOString(),
+            verificationStatus: "pending",
+          });
+        }
+      } else if (sourceType === "url") {
+        // For URL extraction, we'll simulate finding some emails
+        // In production, this would actually fetch and parse the URL
+        const simulatedEmails = extractEmailsFromText(sourceValue);
+        if (simulatedEmails.length === 0) {
+          // Simulate finding some emails for demo
+          extractedLeads = [
+            {
+              email: `contact@${new URL(sourceValue).hostname.replace("www.", "")}`,
+              firstName: null,
+              lastName: null,
+              company: new URL(sourceValue).hostname.replace("www.", "").split(".")[0],
+              sourceUrl: sourceValue,
+              createdAt: new Date().toISOString(),
+              verificationStatus: "pending",
+            },
+          ];
+        }
+      } else if (sourceType === "linkedin") {
+        // LinkedIn extraction would require authentication
+        // For now, just complete the job with 0 results
+        extractedLeads = [];
+      }
+
+      // Create leads
+      let createdCount = 0;
+      for (const leadData of extractedLeads) {
+        const existing = await storage.getLeadByEmail(leadData.email);
+        if (!existing) {
+          await storage.createLead(leadData);
+          createdCount++;
+        }
+      }
+
+      // Update job
+      await storage.updateLeadExtractionJob(job.id, {
+        status: "completed",
+        totalFound: createdCount,
+        completedAt: new Date().toISOString(),
+      });
+
+      await logActivity("extraction", job.id, "Completed extraction", `Found ${createdCount} leads`);
+
+      const updatedJob = await storage.getLeadExtractionJob(job.id);
+      res.json(updatedJob);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to start extraction" });
+    }
+  });
+
+  // Tracking endpoints (for email opens/clicks)
+  app.get("/api/tracking/pixel/:campaignId/:recipientId", async (req, res) => {
+    try {
+      const { campaignId, recipientId } = req.params;
+      
+      // Record open event
+      await storage.createTrackingEvent({
+        campaignId,
+        recipientId,
+        type: "open",
+        occurredAt: new Date().toISOString(),
+        userAgent: req.headers["user-agent"] || null,
+        ip: req.ip || null,
+      });
+
+      // Update recipient status
+      const recipient = await storage.getCampaignRecipient(recipientId);
+      if (recipient && recipient.status === "sent") {
+        await storage.updateCampaignRecipient(recipientId, {
+          status: "opened",
+          openedAt: new Date().toISOString(),
+        });
+      }
+
+      // Update campaign open count
+      const campaign = await storage.getCampaign(campaignId);
+      if (campaign) {
+        await storage.updateCampaign(campaignId, {
+          openCount: (campaign.openCount || 0) + 1,
+        });
+      }
+
+      // Return 1x1 transparent GIF
+      const pixel = Buffer.from(
+        "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+        "base64"
+      );
+      res.setHeader("Content-Type", "image/gif");
+      res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+      res.send(pixel);
+    } catch (error) {
+      res.status(200).send();
+    }
+  });
+
+  app.get("/api/tracking/click/:campaignId/:recipientId", async (req, res) => {
+    try {
+      const { campaignId, recipientId } = req.params;
+      const { url } = req.query;
+      
+      // Record click event
+      await storage.createTrackingEvent({
+        campaignId,
+        recipientId,
+        type: "click",
+        url: (url as string) || null,
+        occurredAt: new Date().toISOString(),
+        userAgent: req.headers["user-agent"] || null,
+        ip: req.ip || null,
+      });
+
+      // Update recipient status
+      const recipient = await storage.getCampaignRecipient(recipientId);
+      if (recipient) {
+        await storage.updateCampaignRecipient(recipientId, {
+          status: "clicked",
+          clickedAt: new Date().toISOString(),
+        });
+      }
+
+      // Update campaign click count
+      const campaign = await storage.getCampaign(campaignId);
+      if (campaign) {
+        await storage.updateCampaign(campaignId, {
+          clickCount: (campaign.clickCount || 0) + 1,
+        });
+      }
+
+      // Redirect to the actual URL
+      if (url) {
+        res.redirect(url as string);
+      } else {
+        res.status(200).send("Link tracked");
+      }
+    } catch (error) {
+      res.status(200).send();
+    }
+  });
 
   return httpServer;
 }
