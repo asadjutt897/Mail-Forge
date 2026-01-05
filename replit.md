@@ -5,11 +5,15 @@ ColdReach is a comprehensive cold email outreach system built for Windows-style 
 
 ## Core Features
 - **Dashboard**: Overview of email outreach performance with stats and charts
-- **Campaigns**: Create, manage, and send email campaigns to multiple recipients
+- **Campaigns**: Create campaigns by selecting email templates and multi-SMTP accounts
+- **Templates**: Create reusable email templates with personalization variables
+- **Sequences**: Build multi-step drip campaigns with configurable delays
 - **Leads**: Manage contact database with import/export functionality
 - **Email Verification**: Verify email addresses to improve deliverability
 - **Lead Extractor**: Extract leads from websites, CSV files, or LinkedIn
-- **SMTP Settings**: Configure multiple SMTP accounts for sending emails
+- **Analytics**: View campaign performance with charts and export data to CSV
+- **Suppression**: Manage unsubscribes and blacklist (email/domain blocking)
+- **SMTP Settings**: Configure multiple SMTP accounts with warmup and rotation
 
 ## Project Architecture
 
@@ -110,7 +114,7 @@ shared/
 - id, label, host, port, username, password, encryption, fromName, fromEmail, replyTo, dailyLimit, isActive
 
 ### Campaign
-- id, smtpAccountId, name, subject, htmlContent, textContent, status, scheduledAt, createdAt, sentCount, openCount, clickCount, bounceCount
+- id, templateId, smtpAccountIds (array), name, subject, htmlContent, textContent, status, scheduledAt, createdAt, sentCount, openCount, clickCount, bounceCount
 
 ### Lead
 - id, firstName, lastName, email, company, title, phone, sourceUrl, tags, verificationStatus, createdAt

@@ -12,27 +12,24 @@ interface SendResult {
 
 class SmtpRotator {
   private currentIndex = 0;
-  private accounts: SmtpAccount[] = [];
-  private lastRefresh = 0;
-  private refreshInterval = 60000;
 
-  async getNextAccount(): Promise<SmtpAccount | null> {
-    const now = Date.now();
-    if (now - this.lastRefresh > this.refreshInterval || this.accounts.length === 0) {
-      this.accounts = await storage.getActiveSmtpAccountsForRotation();
-      this.lastRefresh = now;
+  async getNextAccount(allowedAccountIds?: string[] | null): Promise<SmtpAccount | null> {
+    let accounts = await storage.getActiveSmtpAccountsForRotation();
+    
+    if (allowedAccountIds && allowedAccountIds.length > 0) {
+      accounts = accounts.filter(a => allowedAccountIds.includes(a.id));
     }
 
-    if (this.accounts.length === 0) return null;
+    if (accounts.length === 0) return null;
 
-    const account = this.accounts[this.currentIndex % this.accounts.length];
+    const account = accounts[this.currentIndex % accounts.length];
     this.currentIndex++;
 
     if (!this.canSendWithAccount(account)) {
-      for (let i = 0; i < this.accounts.length; i++) {
-        const nextAccount = this.accounts[(this.currentIndex + i) % this.accounts.length];
+      for (let i = 0; i < accounts.length; i++) {
+        const nextAccount = accounts[(this.currentIndex + i) % accounts.length];
         if (this.canSendWithAccount(nextAccount)) {
-          this.currentIndex = (this.currentIndex + i) % this.accounts.length;
+          this.currentIndex = (this.currentIndex + i) % accounts.length;
           return nextAccount;
         }
       }
@@ -135,7 +132,7 @@ export async function sendSingleEmail(
     await transporter.sendMail({
       from: `"${smtpAccount.fromName}" <${smtpAccount.fromEmail}>`,
       to: lead.email,
-      subject: campaign.subject,
+      subject: campaign.subject || "",
       html: htmlContent || undefined,
       text: campaign.textContent || undefined,
       replyTo: smtpAccount.replyTo || undefined,
@@ -166,6 +163,8 @@ export async function processCampaignQueue(campaignId: string): Promise<{
   const campaign = await storage.getCampaign(campaignId);
   if (!campaign) throw new Error("Campaign not found");
 
+  const allowedSmtpIds = campaign.smtpAccountIds || null;
+
   const recipients = await storage.getCampaignRecipients(campaignId);
   const pendingRecipients = recipients.filter((r) => r.status === "pending" || r.status === "queued");
 
@@ -173,7 +172,7 @@ export async function processCampaignQueue(campaignId: string): Promise<{
   let failed = 0;
 
   for (const recipient of pendingRecipients) {
-    const smtpAccount = await rotator.getNextAccount();
+    const smtpAccount = await rotator.getNextAccount(allowedSmtpIds);
     if (!smtpAccount) {
       break;
     }

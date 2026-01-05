@@ -408,9 +408,14 @@ export async function registerRoutes(
         return res.status(400).json({ error: "No recipients in campaign" });
       }
 
-      const activeSmtpAccounts = await storage.getActiveSmtpAccountsForRotation();
+      let activeSmtpAccounts = await storage.getActiveSmtpAccountsForRotation();
+      
+      if (campaign.smtpAccountIds && campaign.smtpAccountIds.length > 0) {
+        activeSmtpAccounts = activeSmtpAccounts.filter(a => campaign.smtpAccountIds!.includes(a.id));
+      }
+      
       if (activeSmtpAccounts.length === 0) {
-        return res.status(400).json({ error: "No verified SMTP accounts available for sending" });
+        return res.status(400).json({ error: "No verified SMTP accounts available for sending. Check if the selected accounts are active and verified." });
       }
 
       await storage.updateCampaign(req.params.id, { status: "sending" });
