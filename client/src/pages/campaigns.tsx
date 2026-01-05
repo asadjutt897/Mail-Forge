@@ -330,7 +330,7 @@ export default function CampaignsPage() {
                 </SelectTrigger>
                 <SelectContent>
                   {templates?.length === 0 ? (
-                    <SelectItem value="" disabled>No templates available</SelectItem>
+                    <SelectItem value="no-templates" disabled>No templates available</SelectItem>
                   ) : (
                     templates?.map((template) => (
                       <SelectItem key={template.id} value={template.id}>
