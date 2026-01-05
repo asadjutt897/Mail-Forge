@@ -151,3 +151,6 @@ Follows Fluent Design principles with:
 - Data-first interface with information density
 - Professional, Windows-style aesthetic
 - Dark/light mode support
+
+## Local Windows Setup
+See `LOCAL_SETUP.md` for instructions on running this application locally on a Windows computer. The app can be downloaded and run locally with Node.js and PostgreSQL installed.
