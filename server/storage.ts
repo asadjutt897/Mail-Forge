@@ -22,6 +22,22 @@ import {
   type DashboardStats,
   type EmailQueue,
   type InsertEmailQueue,
+  type EmailTemplate,
+  type InsertEmailTemplate,
+  type EmailSequence,
+  type InsertEmailSequence,
+  type SequenceStep,
+  type InsertSequenceStep,
+  type SequenceEnrollment,
+  type InsertSequenceEnrollment,
+  type Unsubscribe,
+  type InsertUnsubscribe,
+  type Blacklist,
+  type InsertBlacklist,
+  type AbTestVariant,
+  type InsertAbTestVariant,
+  type ScheduledCampaign,
+  type InsertScheduledCampaign,
   users,
   smtpAccounts,
   campaigns,
@@ -33,9 +49,17 @@ import {
   trackingEvents,
   activityLogs,
   emailQueue,
+  emailTemplates,
+  emailSequences,
+  sequenceSteps,
+  sequenceEnrollments,
+  unsubscribes,
+  blacklist,
+  abTestVariants,
+  scheduledCampaigns,
 } from "@shared/schema";
 import { db } from "./db";
-import { eq, desc, sql, and, asc } from "drizzle-orm";
+import { eq, desc, sql, and, asc, or, like, gte, lte } from "drizzle-orm";
 
 export interface IStorage {
   getUser(id: string): Promise<User | undefined>;
@@ -95,6 +119,53 @@ export interface IStorage {
   updateEmailQueueItem(id: string, item: Partial<InsertEmailQueue>): Promise<EmailQueue | undefined>;
   getNextQueuedEmail(smtpAccountId?: string): Promise<EmailQueue | undefined>;
   getActiveSmtpAccountsForRotation(): Promise<SmtpAccount[]>;
+
+  getEmailTemplates(): Promise<EmailTemplate[]>;
+  getEmailTemplate(id: string): Promise<EmailTemplate | undefined>;
+  createEmailTemplate(template: InsertEmailTemplate): Promise<EmailTemplate>;
+  updateEmailTemplate(id: string, template: Partial<InsertEmailTemplate>): Promise<EmailTemplate | undefined>;
+  deleteEmailTemplate(id: string): Promise<boolean>;
+
+  getEmailSequences(): Promise<EmailSequence[]>;
+  getEmailSequence(id: string): Promise<EmailSequence | undefined>;
+  createEmailSequence(sequence: InsertEmailSequence): Promise<EmailSequence>;
+  updateEmailSequence(id: string, sequence: Partial<InsertEmailSequence>): Promise<EmailSequence | undefined>;
+  deleteEmailSequence(id: string): Promise<boolean>;
+
+  getSequenceSteps(sequenceId: string): Promise<SequenceStep[]>;
+  createSequenceStep(step: InsertSequenceStep): Promise<SequenceStep>;
+  updateSequenceStep(id: string, step: Partial<InsertSequenceStep>): Promise<SequenceStep | undefined>;
+  deleteSequenceStep(id: string): Promise<boolean>;
+
+  getSequenceEnrollments(sequenceId?: string): Promise<SequenceEnrollment[]>;
+  getSequenceEnrollment(id: string): Promise<SequenceEnrollment | undefined>;
+  createSequenceEnrollment(enrollment: InsertSequenceEnrollment): Promise<SequenceEnrollment>;
+  updateSequenceEnrollment(id: string, enrollment: Partial<InsertSequenceEnrollment>): Promise<SequenceEnrollment | undefined>;
+  getActiveEnrollmentsForSending(): Promise<SequenceEnrollment[]>;
+
+  getUnsubscribes(): Promise<Unsubscribe[]>;
+  getUnsubscribeByEmail(email: string): Promise<Unsubscribe | undefined>;
+  getUnsubscribeByToken(token: string): Promise<Unsubscribe | undefined>;
+  createUnsubscribe(unsub: InsertUnsubscribe): Promise<Unsubscribe>;
+  isEmailUnsubscribed(email: string): Promise<boolean>;
+
+  getBlacklist(): Promise<Blacklist[]>;
+  createBlacklistEntry(entry: InsertBlacklist): Promise<Blacklist>;
+  deleteBlacklistEntry(id: string): Promise<boolean>;
+  isEmailBlacklisted(email: string): Promise<boolean>;
+
+  getAbTestVariants(campaignId: string): Promise<AbTestVariant[]>;
+  createAbTestVariant(variant: InsertAbTestVariant): Promise<AbTestVariant>;
+  updateAbTestVariant(id: string, variant: Partial<InsertAbTestVariant>): Promise<AbTestVariant | undefined>;
+  deleteAbTestVariant(id: string): Promise<boolean>;
+
+  getScheduledCampaigns(): Promise<ScheduledCampaign[]>;
+  createScheduledCampaign(scheduled: InsertScheduledCampaign): Promise<ScheduledCampaign>;
+  updateScheduledCampaign(id: string, scheduled: Partial<InsertScheduledCampaign>): Promise<ScheduledCampaign | undefined>;
+  getPendingScheduledCampaigns(): Promise<ScheduledCampaign[]>;
+
+  getAllTrackingEvents(): Promise<TrackingEvent[]>;
+  getTrackingEventsByDate(startDate: string, endDate: string): Promise<TrackingEvent[]>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -358,6 +429,204 @@ export class DatabaseStorage implements IStorage {
     return db.select().from(smtpAccounts)
       .where(and(eq(smtpAccounts.isActive, true), eq(smtpAccounts.isVerified, true)))
       .orderBy(asc(smtpAccounts.rotationPriority));
+  }
+
+  async getEmailTemplates(): Promise<EmailTemplate[]> {
+    return db.select().from(emailTemplates).orderBy(desc(emailTemplates.createdAt));
+  }
+
+  async getEmailTemplate(id: string): Promise<EmailTemplate | undefined> {
+    const [template] = await db.select().from(emailTemplates).where(eq(emailTemplates.id, id));
+    return template || undefined;
+  }
+
+  async createEmailTemplate(template: InsertEmailTemplate): Promise<EmailTemplate> {
+    const [created] = await db.insert(emailTemplates).values(template).returning();
+    return created;
+  }
+
+  async updateEmailTemplate(id: string, template: Partial<InsertEmailTemplate>): Promise<EmailTemplate | undefined> {
+    const [updated] = await db.update(emailTemplates).set({ ...template, updatedAt: new Date().toISOString() }).where(eq(emailTemplates.id, id)).returning();
+    return updated || undefined;
+  }
+
+  async deleteEmailTemplate(id: string): Promise<boolean> {
+    const deleted = await db.delete(emailTemplates).where(eq(emailTemplates.id, id)).returning();
+    return deleted.length > 0;
+  }
+
+  async getEmailSequences(): Promise<EmailSequence[]> {
+    return db.select().from(emailSequences).orderBy(desc(emailSequences.createdAt));
+  }
+
+  async getEmailSequence(id: string): Promise<EmailSequence | undefined> {
+    const [sequence] = await db.select().from(emailSequences).where(eq(emailSequences.id, id));
+    return sequence || undefined;
+  }
+
+  async createEmailSequence(sequence: InsertEmailSequence): Promise<EmailSequence> {
+    const [created] = await db.insert(emailSequences).values(sequence).returning();
+    return created;
+  }
+
+  async updateEmailSequence(id: string, sequence: Partial<InsertEmailSequence>): Promise<EmailSequence | undefined> {
+    const [updated] = await db.update(emailSequences).set(sequence).where(eq(emailSequences.id, id)).returning();
+    return updated || undefined;
+  }
+
+  async deleteEmailSequence(id: string): Promise<boolean> {
+    await db.delete(sequenceSteps).where(eq(sequenceSteps.sequenceId, id));
+    const deleted = await db.delete(emailSequences).where(eq(emailSequences.id, id)).returning();
+    return deleted.length > 0;
+  }
+
+  async getSequenceSteps(sequenceId: string): Promise<SequenceStep[]> {
+    return db.select().from(sequenceSteps).where(eq(sequenceSteps.sequenceId, sequenceId)).orderBy(asc(sequenceSteps.stepOrder));
+  }
+
+  async createSequenceStep(step: InsertSequenceStep): Promise<SequenceStep> {
+    const [created] = await db.insert(sequenceSteps).values(step).returning();
+    return created;
+  }
+
+  async updateSequenceStep(id: string, step: Partial<InsertSequenceStep>): Promise<SequenceStep | undefined> {
+    const [updated] = await db.update(sequenceSteps).set(step).where(eq(sequenceSteps.id, id)).returning();
+    return updated || undefined;
+  }
+
+  async deleteSequenceStep(id: string): Promise<boolean> {
+    const deleted = await db.delete(sequenceSteps).where(eq(sequenceSteps.id, id)).returning();
+    return deleted.length > 0;
+  }
+
+  async getSequenceEnrollments(sequenceId?: string): Promise<SequenceEnrollment[]> {
+    if (sequenceId) {
+      return db.select().from(sequenceEnrollments).where(eq(sequenceEnrollments.sequenceId, sequenceId));
+    }
+    return db.select().from(sequenceEnrollments);
+  }
+
+  async getSequenceEnrollment(id: string): Promise<SequenceEnrollment | undefined> {
+    const [enrollment] = await db.select().from(sequenceEnrollments).where(eq(sequenceEnrollments.id, id));
+    return enrollment || undefined;
+  }
+
+  async createSequenceEnrollment(enrollment: InsertSequenceEnrollment): Promise<SequenceEnrollment> {
+    const [created] = await db.insert(sequenceEnrollments).values(enrollment).returning();
+    return created;
+  }
+
+  async updateSequenceEnrollment(id: string, enrollment: Partial<InsertSequenceEnrollment>): Promise<SequenceEnrollment | undefined> {
+    const [updated] = await db.update(sequenceEnrollments).set(enrollment).where(eq(sequenceEnrollments.id, id)).returning();
+    return updated || undefined;
+  }
+
+  async getActiveEnrollmentsForSending(): Promise<SequenceEnrollment[]> {
+    const now = new Date().toISOString();
+    return db.select().from(sequenceEnrollments)
+      .where(and(
+        eq(sequenceEnrollments.status, "active"),
+        lte(sequenceEnrollments.nextSendAt, now)
+      ));
+  }
+
+  async getUnsubscribes(): Promise<Unsubscribe[]> {
+    return db.select().from(unsubscribes).orderBy(desc(unsubscribes.unsubscribedAt));
+  }
+
+  async getUnsubscribeByEmail(email: string): Promise<Unsubscribe | undefined> {
+    const [unsub] = await db.select().from(unsubscribes).where(eq(unsubscribes.email, email.toLowerCase()));
+    return unsub || undefined;
+  }
+
+  async getUnsubscribeByToken(token: string): Promise<Unsubscribe | undefined> {
+    const [unsub] = await db.select().from(unsubscribes).where(eq(unsubscribes.token, token));
+    return unsub || undefined;
+  }
+
+  async createUnsubscribe(unsub: InsertUnsubscribe): Promise<Unsubscribe> {
+    const [created] = await db.insert(unsubscribes).values({ ...unsub, email: unsub.email.toLowerCase() }).returning();
+    return created;
+  }
+
+  async isEmailUnsubscribed(email: string): Promise<boolean> {
+    const unsub = await this.getUnsubscribeByEmail(email);
+    return !!unsub;
+  }
+
+  async getBlacklist(): Promise<Blacklist[]> {
+    return db.select().from(blacklist).orderBy(desc(blacklist.createdAt));
+  }
+
+  async createBlacklistEntry(entry: InsertBlacklist): Promise<Blacklist> {
+    const [created] = await db.insert(blacklist).values({ ...entry, value: entry.value.toLowerCase() }).returning();
+    return created;
+  }
+
+  async deleteBlacklistEntry(id: string): Promise<boolean> {
+    const deleted = await db.delete(blacklist).where(eq(blacklist.id, id)).returning();
+    return deleted.length > 0;
+  }
+
+  async isEmailBlacklisted(email: string): Promise<boolean> {
+    const emailLower = email.toLowerCase();
+    const domain = emailLower.split("@")[1];
+    const entries = await db.select().from(blacklist).where(
+      or(
+        and(eq(blacklist.type, "email"), eq(blacklist.value, emailLower)),
+        and(eq(blacklist.type, "domain"), eq(blacklist.value, domain))
+      )
+    );
+    return entries.length > 0;
+  }
+
+  async getAbTestVariants(campaignId: string): Promise<AbTestVariant[]> {
+    return db.select().from(abTestVariants).where(eq(abTestVariants.campaignId, campaignId));
+  }
+
+  async createAbTestVariant(variant: InsertAbTestVariant): Promise<AbTestVariant> {
+    const [created] = await db.insert(abTestVariants).values(variant).returning();
+    return created;
+  }
+
+  async updateAbTestVariant(id: string, variant: Partial<InsertAbTestVariant>): Promise<AbTestVariant | undefined> {
+    const [updated] = await db.update(abTestVariants).set(variant).where(eq(abTestVariants.id, id)).returning();
+    return updated || undefined;
+  }
+
+  async deleteAbTestVariant(id: string): Promise<boolean> {
+    const deleted = await db.delete(abTestVariants).where(eq(abTestVariants.id, id)).returning();
+    return deleted.length > 0;
+  }
+
+  async getScheduledCampaigns(): Promise<ScheduledCampaign[]> {
+    return db.select().from(scheduledCampaigns).orderBy(asc(scheduledCampaigns.scheduledAt));
+  }
+
+  async createScheduledCampaign(scheduled: InsertScheduledCampaign): Promise<ScheduledCampaign> {
+    const [created] = await db.insert(scheduledCampaigns).values(scheduled).returning();
+    return created;
+  }
+
+  async updateScheduledCampaign(id: string, scheduled: Partial<InsertScheduledCampaign>): Promise<ScheduledCampaign | undefined> {
+    const [updated] = await db.update(scheduledCampaigns).set(scheduled).where(eq(scheduledCampaigns.id, id)).returning();
+    return updated || undefined;
+  }
+
+  async getPendingScheduledCampaigns(): Promise<ScheduledCampaign[]> {
+    const now = new Date().toISOString();
+    return db.select().from(scheduledCampaigns)
+      .where(and(eq(scheduledCampaigns.status, "pending"), lte(scheduledCampaigns.scheduledAt, now)));
+  }
+
+  async getAllTrackingEvents(): Promise<TrackingEvent[]> {
+    return db.select().from(trackingEvents).orderBy(desc(trackingEvents.occurredAt));
+  }
+
+  async getTrackingEventsByDate(startDate: string, endDate: string): Promise<TrackingEvent[]> {
+    return db.select().from(trackingEvents)
+      .where(and(gte(trackingEvents.occurredAt, startDate), lte(trackingEvents.occurredAt, endDate)))
+      .orderBy(desc(trackingEvents.occurredAt));
   }
 }
 

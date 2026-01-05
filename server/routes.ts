@@ -916,5 +916,571 @@ export async function registerRoutes(
     }
   });
 
+  // Email Templates
+  app.get("/api/templates", async (req, res) => {
+    try {
+      const templates = await storage.getEmailTemplates();
+      res.json(templates);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get templates" });
+    }
+  });
+
+  app.get("/api/templates/:id", async (req, res) => {
+    try {
+      const template = await storage.getEmailTemplate(req.params.id);
+      if (!template) {
+        return res.status(404).json({ error: "Template not found" });
+      }
+      res.json(template);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get template" });
+    }
+  });
+
+  app.post("/api/templates", async (req, res) => {
+    try {
+      const template = await storage.createEmailTemplate({
+        ...req.body,
+        createdAt: new Date().toISOString(),
+      });
+      await logActivity("template", template.id, "Created template", template.name);
+      res.json(template);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create template" });
+    }
+  });
+
+  app.patch("/api/templates/:id", async (req, res) => {
+    try {
+      const template = await storage.updateEmailTemplate(req.params.id, req.body);
+      if (!template) {
+        return res.status(404).json({ error: "Template not found" });
+      }
+      res.json(template);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update template" });
+    }
+  });
+
+  app.delete("/api/templates/:id", async (req, res) => {
+    try {
+      const success = await storage.deleteEmailTemplate(req.params.id);
+      if (!success) {
+        return res.status(404).json({ error: "Template not found" });
+      }
+      res.json({ success: true });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete template" });
+    }
+  });
+
+  // Email Sequences
+  app.get("/api/sequences", async (req, res) => {
+    try {
+      const sequences = await storage.getEmailSequences();
+      res.json(sequences);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get sequences" });
+    }
+  });
+
+  app.get("/api/sequences/:id", async (req, res) => {
+    try {
+      const sequence = await storage.getEmailSequence(req.params.id);
+      if (!sequence) {
+        return res.status(404).json({ error: "Sequence not found" });
+      }
+      const steps = await storage.getSequenceSteps(req.params.id);
+      res.json({ ...sequence, steps });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get sequence" });
+    }
+  });
+
+  app.post("/api/sequences", async (req, res) => {
+    try {
+      const { steps, ...sequenceData } = req.body;
+      const sequence = await storage.createEmailSequence({
+        ...sequenceData,
+        createdAt: new Date().toISOString(),
+      });
+      
+      if (steps && Array.isArray(steps)) {
+        for (let i = 0; i < steps.length; i++) {
+          await storage.createSequenceStep({
+            ...steps[i],
+            sequenceId: sequence.id,
+            stepOrder: i + 1,
+          });
+        }
+      }
+      
+      await logActivity("sequence", sequence.id, "Created sequence", sequence.name);
+      res.json(sequence);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create sequence" });
+    }
+  });
+
+  app.patch("/api/sequences/:id", async (req, res) => {
+    try {
+      const sequence = await storage.updateEmailSequence(req.params.id, req.body);
+      if (!sequence) {
+        return res.status(404).json({ error: "Sequence not found" });
+      }
+      res.json(sequence);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update sequence" });
+    }
+  });
+
+  app.delete("/api/sequences/:id", async (req, res) => {
+    try {
+      const success = await storage.deleteEmailSequence(req.params.id);
+      if (!success) {
+        return res.status(404).json({ error: "Sequence not found" });
+      }
+      res.json({ success: true });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete sequence" });
+    }
+  });
+
+  // Sequence Steps
+  app.post("/api/sequences/:id/steps", async (req, res) => {
+    try {
+      const step = await storage.createSequenceStep({
+        ...req.body,
+        sequenceId: req.params.id,
+      });
+      res.json(step);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create step" });
+    }
+  });
+
+  app.patch("/api/sequences/:id/steps/:stepId", async (req, res) => {
+    try {
+      const step = await storage.updateSequenceStep(req.params.stepId, req.body);
+      if (!step) {
+        return res.status(404).json({ error: "Step not found" });
+      }
+      res.json(step);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update step" });
+    }
+  });
+
+  app.delete("/api/sequences/:id/steps/:stepId", async (req, res) => {
+    try {
+      const success = await storage.deleteSequenceStep(req.params.stepId);
+      if (!success) {
+        return res.status(404).json({ error: "Step not found" });
+      }
+      res.json({ success: true });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete step" });
+    }
+  });
+
+  // Sequence Enrollments
+  app.post("/api/sequences/:id/enroll", async (req, res) => {
+    try {
+      const { leadIds } = req.body;
+      if (!Array.isArray(leadIds) || leadIds.length === 0) {
+        return res.status(400).json({ error: "No leads provided" });
+      }
+
+      const sequence = await storage.getEmailSequence(req.params.id);
+      if (!sequence) {
+        return res.status(404).json({ error: "Sequence not found" });
+      }
+
+      const steps = await storage.getSequenceSteps(req.params.id);
+      if (steps.length === 0) {
+        return res.status(400).json({ error: "Sequence has no steps" });
+      }
+
+      const firstStep = steps[0];
+      const delayMs = ((firstStep.delayDays || 0) * 24 * 60 + (firstStep.delayHours || 0) * 60) * 60 * 1000;
+      const nextSendAt = new Date(Date.now() + delayMs).toISOString();
+
+      let enrolled = 0;
+      for (const leadId of leadIds) {
+        const isUnsubscribed = await storage.isEmailUnsubscribed((await storage.getLead(leadId))?.email || "");
+        if (isUnsubscribed) continue;
+
+        await storage.createSequenceEnrollment({
+          sequenceId: req.params.id,
+          leadId,
+          currentStep: 1,
+          status: "active",
+          enrolledAt: new Date().toISOString(),
+          nextSendAt,
+        });
+        enrolled++;
+      }
+
+      res.json({ success: true, enrolled });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to enroll leads" });
+    }
+  });
+
+  app.get("/api/sequences/:id/enrollments", async (req, res) => {
+    try {
+      const enrollments = await storage.getSequenceEnrollments(req.params.id);
+      res.json(enrollments);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get enrollments" });
+    }
+  });
+
+  // Unsubscribe Management
+  app.get("/api/unsubscribes", async (req, res) => {
+    try {
+      const unsubs = await storage.getUnsubscribes();
+      res.json(unsubs);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get unsubscribes" });
+    }
+  });
+
+  app.get("/api/unsubscribe/:token", async (req, res) => {
+    try {
+      const unsub = await storage.getUnsubscribeByToken(req.params.token);
+      if (unsub) {
+        res.send(`
+          <!DOCTYPE html>
+          <html>
+          <head><title>Already Unsubscribed</title></head>
+          <body style="font-family: Arial, sans-serif; text-align: center; padding: 50px;">
+            <h1>You have already been unsubscribed</h1>
+            <p>Your email address has been removed from our mailing list.</p>
+          </body>
+          </html>
+        `);
+      } else {
+        res.send(`
+          <!DOCTYPE html>
+          <html>
+          <head><title>Unsubscribe</title></head>
+          <body style="font-family: Arial, sans-serif; text-align: center; padding: 50px;">
+            <h1>Unsubscribe from emails</h1>
+            <form action="/api/unsubscribe/${req.params.token}" method="POST">
+              <p>Are you sure you want to unsubscribe?</p>
+              <button type="submit" style="padding: 10px 20px; font-size: 16px; cursor: pointer;">Unsubscribe</button>
+            </form>
+          </body>
+          </html>
+        `);
+      }
+    } catch (error) {
+      res.status(500).send("Error processing request");
+    }
+  });
+
+  app.post("/api/unsubscribe/:token", async (req, res) => {
+    try {
+      const { email, leadId, campaignId } = req.body;
+      const token = req.params.token;
+
+      const existing = await storage.getUnsubscribeByToken(token);
+      if (existing) {
+        return res.json({ success: true, message: "Already unsubscribed" });
+      }
+
+      await storage.createUnsubscribe({
+        email: email || "unknown@unknown.com",
+        leadId,
+        campaignId,
+        token,
+        unsubscribedAt: new Date().toISOString(),
+      });
+
+      await logActivity("unsubscribe", null, "Email unsubscribed", email);
+
+      res.send(`
+        <!DOCTYPE html>
+        <html>
+        <head><title>Unsubscribed</title></head>
+        <body style="font-family: Arial, sans-serif; text-align: center; padding: 50px;">
+          <h1>Successfully Unsubscribed</h1>
+          <p>You have been removed from our mailing list.</p>
+        </body>
+        </html>
+      `);
+    } catch (error) {
+      res.status(500).send("Error processing unsubscribe");
+    }
+  });
+
+  // Blacklist Management
+  app.get("/api/blacklist", async (req, res) => {
+    try {
+      const entries = await storage.getBlacklist();
+      res.json(entries);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get blacklist" });
+    }
+  });
+
+  app.post("/api/blacklist", async (req, res) => {
+    try {
+      const { type, value, reason } = req.body;
+      if (!type || !value) {
+        return res.status(400).json({ error: "Type and value are required" });
+      }
+      if (!["email", "domain"].includes(type)) {
+        return res.status(400).json({ error: "Type must be email or domain" });
+      }
+
+      const entry = await storage.createBlacklistEntry({
+        type,
+        value,
+        reason,
+        createdAt: new Date().toISOString(),
+      });
+
+      await logActivity("blacklist", entry.id, "Added to blacklist", `${type}: ${value}`);
+      res.json(entry);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to add to blacklist" });
+    }
+  });
+
+  app.delete("/api/blacklist/:id", async (req, res) => {
+    try {
+      const success = await storage.deleteBlacklistEntry(req.params.id);
+      if (!success) {
+        return res.status(404).json({ error: "Entry not found" });
+      }
+      res.json({ success: true });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete entry" });
+    }
+  });
+
+  // A/B Testing
+  app.get("/api/campaigns/:id/variants", async (req, res) => {
+    try {
+      const variants = await storage.getAbTestVariants(req.params.id);
+      res.json(variants);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get variants" });
+    }
+  });
+
+  app.post("/api/campaigns/:id/variants", async (req, res) => {
+    try {
+      const variant = await storage.createAbTestVariant({
+        ...req.body,
+        campaignId: req.params.id,
+      });
+      await logActivity("campaign", req.params.id, "Created A/B variant", variant.variantName);
+      res.json(variant);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create variant" });
+    }
+  });
+
+  app.patch("/api/campaigns/:id/variants/:variantId", async (req, res) => {
+    try {
+      const variant = await storage.updateAbTestVariant(req.params.variantId, req.body);
+      if (!variant) {
+        return res.status(404).json({ error: "Variant not found" });
+      }
+      res.json(variant);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update variant" });
+    }
+  });
+
+  app.delete("/api/campaigns/:id/variants/:variantId", async (req, res) => {
+    try {
+      const success = await storage.deleteAbTestVariant(req.params.variantId);
+      if (!success) {
+        return res.status(404).json({ error: "Variant not found" });
+      }
+      res.json({ success: true });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete variant" });
+    }
+  });
+
+  // Campaign Scheduling
+  app.get("/api/scheduled-campaigns", async (req, res) => {
+    try {
+      const scheduled = await storage.getScheduledCampaigns();
+      res.json(scheduled);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get scheduled campaigns" });
+    }
+  });
+
+  app.post("/api/campaigns/:id/schedule", async (req, res) => {
+    try {
+      const { scheduledAt, timezone } = req.body;
+      if (!scheduledAt) {
+        return res.status(400).json({ error: "Scheduled time is required" });
+      }
+
+      const scheduled = await storage.createScheduledCampaign({
+        campaignId: req.params.id,
+        scheduledAt,
+        timezone: timezone || "UTC",
+        status: "pending",
+        createdAt: new Date().toISOString(),
+      });
+
+      await storage.updateCampaign(req.params.id, { status: "scheduled", scheduledAt });
+      await logActivity("campaign", req.params.id, "Scheduled campaign", `For ${scheduledAt}`);
+
+      res.json(scheduled);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to schedule campaign" });
+    }
+  });
+
+  app.delete("/api/campaigns/:id/schedule", async (req, res) => {
+    try {
+      const scheduled = await storage.getScheduledCampaigns();
+      const campaignSchedule = scheduled.find(s => s.campaignId === req.params.id && s.status === "pending");
+      
+      if (campaignSchedule) {
+        await storage.updateScheduledCampaign(campaignSchedule.id, { status: "cancelled" });
+      }
+      
+      await storage.updateCampaign(req.params.id, { status: "draft", scheduledAt: null });
+      res.json({ success: true });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to cancel schedule" });
+    }
+  });
+
+  // Analytics Dashboard
+  app.get("/api/analytics", async (req, res) => {
+    try {
+      const { startDate, endDate } = req.query;
+      
+      let events;
+      if (startDate && endDate) {
+        events = await storage.getTrackingEventsByDate(startDate as string, endDate as string);
+      } else {
+        events = await storage.getAllTrackingEvents();
+      }
+
+      const opens = events.filter(e => e.type === "open").length;
+      const clicks = events.filter(e => e.type === "click").length;
+      const bounces = events.filter(e => e.type === "bounce").length;
+      const unsubscribes = events.filter(e => e.type === "unsubscribe").length;
+
+      const eventsByDay = events.reduce((acc: Record<string, { opens: number; clicks: number; bounces: number }>, event) => {
+        const day = event.occurredAt.split("T")[0];
+        if (!acc[day]) {
+          acc[day] = { opens: 0, clicks: 0, bounces: 0 };
+        }
+        if (event.type === "open") acc[day].opens++;
+        if (event.type === "click") acc[day].clicks++;
+        if (event.type === "bounce") acc[day].bounces++;
+        return acc;
+      }, {});
+
+      const chartData = Object.entries(eventsByDay)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([date, data]) => ({ date, ...data }));
+
+      res.json({
+        summary: { opens, clicks, bounces, unsubscribes },
+        chartData,
+        recentEvents: events.slice(0, 50),
+      });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get analytics" });
+    }
+  });
+
+  // Export to CSV
+  app.get("/api/export/leads", async (req, res) => {
+    try {
+      const leads = await storage.getLeads();
+      
+      const csv = [
+        "id,email,first_name,last_name,company,title,phone,verification_status,created_at",
+        ...leads.map(l => 
+          `${l.id},"${l.email}","${l.firstName || ""}","${l.lastName || ""}","${l.company || ""}","${l.title || ""}","${l.phone || ""}",${l.verificationStatus},${l.createdAt}`
+        )
+      ].join("\n");
+
+      res.setHeader("Content-Type", "text/csv");
+      res.setHeader("Content-Disposition", "attachment; filename=leads.csv");
+      res.send(csv);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to export leads" });
+    }
+  });
+
+  app.get("/api/export/campaigns", async (req, res) => {
+    try {
+      const campaigns = await storage.getCampaigns();
+      
+      const csv = [
+        "id,name,subject,status,sent_count,open_count,click_count,bounce_count,created_at",
+        ...campaigns.map(c => 
+          `${c.id},"${c.name}","${c.subject}",${c.status},${c.sentCount || 0},${c.openCount || 0},${c.clickCount || 0},${c.bounceCount || 0},${c.createdAt}`
+        )
+      ].join("\n");
+
+      res.setHeader("Content-Type", "text/csv");
+      res.setHeader("Content-Disposition", "attachment; filename=campaigns.csv");
+      res.send(csv);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to export campaigns" });
+    }
+  });
+
+  app.get("/api/export/analytics", async (req, res) => {
+    try {
+      const events = await storage.getAllTrackingEvents();
+      
+      const csv = [
+        "id,campaign_id,type,occurred_at,url,user_agent",
+        ...events.map(e => 
+          `${e.id},${e.campaignId},${e.type},${e.occurredAt},"${e.url || ""}","${(e.userAgent || "").replace(/"/g, '""')}"`
+        )
+      ].join("\n");
+
+      res.setHeader("Content-Type", "text/csv");
+      res.setHeader("Content-Disposition", "attachment; filename=analytics.csv");
+      res.send(csv);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to export analytics" });
+    }
+  });
+
+  // Personalization helper
+  app.post("/api/personalize", async (req, res) => {
+    try {
+      const { template, leadId } = req.body;
+      const lead = await storage.getLead(leadId);
+      if (!lead) {
+        return res.status(404).json({ error: "Lead not found" });
+      }
+
+      let personalized = template;
+      personalized = personalized.replace(/\{\{firstName\}\}/g, lead.firstName || "");
+      personalized = personalized.replace(/\{\{lastName\}\}/g, lead.lastName || "");
+      personalized = personalized.replace(/\{\{email\}\}/g, lead.email);
+      personalized = personalized.replace(/\{\{company\}\}/g, lead.company || "");
+      personalized = personalized.replace(/\{\{title\}\}/g, lead.title || "");
+      personalized = personalized.replace(/\{\{phone\}\}/g, lead.phone || "");
+
+      res.json({ personalized });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to personalize" });
+    }
+  });
+
   return httpServer;
 }

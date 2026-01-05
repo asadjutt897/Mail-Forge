@@ -186,6 +186,133 @@ export const insertEmailQueueSchema = createInsertSchema(emailQueue).omit({ id: 
 export type InsertEmailQueue = z.infer<typeof insertEmailQueueSchema>;
 export type EmailQueue = typeof emailQueue.$inferSelect;
 
+// Email Templates - reusable email templates
+export const emailTemplates = pgTable("email_templates", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull(),
+  subject: text("subject").notNull(),
+  htmlContent: text("html_content"),
+  textContent: text("text_content"),
+  category: text("category").default("general"),
+  isActive: boolean("is_active").default(true),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at"),
+});
+
+export const insertEmailTemplateSchema = createInsertSchema(emailTemplates).omit({ id: true });
+export type InsertEmailTemplate = z.infer<typeof insertEmailTemplateSchema>;
+export type EmailTemplate = typeof emailTemplates.$inferSelect;
+
+// Email Sequences - drip/follow-up campaigns
+export const emailSequences = pgTable("email_sequences", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull(),
+  description: text("description"),
+  isActive: boolean("is_active").default(true),
+  createdAt: text("created_at").notNull(),
+});
+
+export const insertEmailSequenceSchema = createInsertSchema(emailSequences).omit({ id: true });
+export type InsertEmailSequence = z.infer<typeof insertEmailSequenceSchema>;
+export type EmailSequence = typeof emailSequences.$inferSelect;
+
+// Sequence Steps - individual steps in a sequence
+export const sequenceSteps = pgTable("sequence_steps", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  sequenceId: varchar("sequence_id").notNull(),
+  templateId: varchar("template_id"),
+  stepOrder: integer("step_order").notNull(),
+  delayDays: integer("delay_days").default(1),
+  delayHours: integer("delay_hours").default(0),
+  subject: text("subject"),
+  htmlContent: text("html_content"),
+  textContent: text("text_content"),
+  stopOnReply: boolean("stop_on_reply").default(true),
+  stopOnClick: boolean("stop_on_click").default(false),
+});
+
+export const insertSequenceStepSchema = createInsertSchema(sequenceSteps).omit({ id: true });
+export type InsertSequenceStep = z.infer<typeof insertSequenceStepSchema>;
+export type SequenceStep = typeof sequenceSteps.$inferSelect;
+
+// Sequence Enrollments - leads enrolled in sequences
+export const sequenceEnrollments = pgTable("sequence_enrollments", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  sequenceId: varchar("sequence_id").notNull(),
+  leadId: varchar("lead_id").notNull(),
+  currentStep: integer("current_step").default(1),
+  status: text("status").default("active"), // active, paused, completed, stopped
+  enrolledAt: text("enrolled_at").notNull(),
+  nextSendAt: text("next_send_at"),
+  completedAt: text("completed_at"),
+  stoppedReason: text("stopped_reason"),
+});
+
+export const insertSequenceEnrollmentSchema = createInsertSchema(sequenceEnrollments).omit({ id: true });
+export type InsertSequenceEnrollment = z.infer<typeof insertSequenceEnrollmentSchema>;
+export type SequenceEnrollment = typeof sequenceEnrollments.$inferSelect;
+
+// Unsubscribes - email unsubscribe management
+export const unsubscribes = pgTable("unsubscribes", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  email: text("email").notNull(),
+  leadId: varchar("lead_id"),
+  campaignId: varchar("campaign_id"),
+  reason: text("reason"),
+  unsubscribedAt: text("unsubscribed_at").notNull(),
+  token: text("token").notNull(),
+});
+
+export const insertUnsubscribeSchema = createInsertSchema(unsubscribes).omit({ id: true });
+export type InsertUnsubscribe = z.infer<typeof insertUnsubscribeSchema>;
+export type Unsubscribe = typeof unsubscribes.$inferSelect;
+
+// Blacklist - blocked domains and emails
+export const blacklist = pgTable("blacklist", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  type: text("type").notNull(), // email, domain
+  value: text("value").notNull(),
+  reason: text("reason"),
+  createdAt: text("created_at").notNull(),
+});
+
+export const insertBlacklistSchema = createInsertSchema(blacklist).omit({ id: true });
+export type InsertBlacklist = z.infer<typeof insertBlacklistSchema>;
+export type Blacklist = typeof blacklist.$inferSelect;
+
+// A/B Test Variants - for split testing
+export const abTestVariants = pgTable("ab_test_variants", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  campaignId: varchar("campaign_id").notNull(),
+  variantName: text("variant_name").notNull(), // A, B, C, etc.
+  subject: text("subject").notNull(),
+  htmlContent: text("html_content"),
+  textContent: text("text_content"),
+  weight: integer("weight").default(50), // percentage weight
+  sentCount: integer("sent_count").default(0),
+  openCount: integer("open_count").default(0),
+  clickCount: integer("click_count").default(0),
+  isWinner: boolean("is_winner").default(false),
+});
+
+export const insertAbTestVariantSchema = createInsertSchema(abTestVariants).omit({ id: true });
+export type InsertAbTestVariant = z.infer<typeof insertAbTestVariantSchema>;
+export type AbTestVariant = typeof abTestVariants.$inferSelect;
+
+// Scheduled Campaigns
+export const scheduledCampaigns = pgTable("scheduled_campaigns", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  campaignId: varchar("campaign_id").notNull(),
+  scheduledAt: text("scheduled_at").notNull(),
+  timezone: text("timezone").default("UTC"),
+  status: text("status").default("pending"), // pending, running, completed, cancelled
+  createdAt: text("created_at").notNull(),
+});
+
+export const insertScheduledCampaignSchema = createInsertSchema(scheduledCampaigns).omit({ id: true });
+export type InsertScheduledCampaign = z.infer<typeof insertScheduledCampaignSchema>;
+export type ScheduledCampaign = typeof scheduledCampaigns.$inferSelect;
+
 // Dashboard Stats type
 export type DashboardStats = {
   totalLeads: number;
