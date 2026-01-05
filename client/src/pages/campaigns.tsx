@@ -54,7 +54,8 @@ import {
   Send,
   Edit,
 } from "lucide-react";
-import type { Campaign, SmtpAccount } from "@shared/schema";
+import { Checkbox } from "@/components/ui/checkbox";
+import type { Campaign, SmtpAccount, EmailTemplate } from "@shared/schema";
 
 export default function CampaignsPage() {
   const [, navigate] = useLocation();
@@ -63,10 +64,8 @@ export default function CampaignsPage() {
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
   const [newCampaign, setNewCampaign] = useState({
     name: "",
-    subject: "",
-    htmlContent: "",
-    textContent: "",
-    smtpAccountId: "",
+    templateId: "",
+    smtpAccountIds: [] as string[],
   });
 
   const { data: campaigns, isLoading } = useQuery<Campaign[]>({
@@ -77,16 +76,37 @@ export default function CampaignsPage() {
     queryKey: ["/api/smtp-accounts"],
   });
 
+  const { data: templates } = useQuery<EmailTemplate[]>({
+    queryKey: ["/api/templates"],
+  });
+
+  const toggleSmtpAccount = (accountId: string) => {
+    setNewCampaign(prev => ({
+      ...prev,
+      smtpAccountIds: prev.smtpAccountIds.includes(accountId)
+        ? prev.smtpAccountIds.filter(id => id !== accountId)
+        : [...prev.smtpAccountIds, accountId]
+    }));
+  };
+
   const createMutation = useMutation({
     mutationFn: async (data: typeof newCampaign) => {
-      return apiRequest("POST", "/api/campaigns", data);
+      const selectedTemplate = templates?.find(t => t.id === data.templateId);
+      return apiRequest("POST", "/api/campaigns", {
+        name: data.name,
+        templateId: data.templateId,
+        smtpAccountIds: data.smtpAccountIds,
+        subject: selectedTemplate?.subject || "",
+        htmlContent: selectedTemplate?.htmlContent || "",
+        textContent: selectedTemplate?.textContent || "",
+      });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/campaigns"] });
       queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
       queryClient.invalidateQueries({ queryKey: ["/api/activities"] });
       setIsCreateDialogOpen(false);
-      setNewCampaign({ name: "", subject: "", htmlContent: "", textContent: "", smtpAccountId: "" });
+      setNewCampaign({ name: "", templateId: "", smtpAccountIds: [] });
       toast({ title: "Campaign created successfully" });
     },
     onError: () => {
@@ -139,12 +159,20 @@ export default function CampaignsPage() {
 
   const filteredCampaigns = campaigns?.filter((campaign) =>
     campaign.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    campaign.subject.toLowerCase().includes(searchQuery.toLowerCase())
+    (campaign.subject && campaign.subject.toLowerCase().includes(searchQuery.toLowerCase()))
   );
 
   const handleCreateCampaign = () => {
-    if (!newCampaign.name || !newCampaign.subject) {
-      toast({ title: "Please fill in required fields", variant: "destructive" });
+    if (!newCampaign.name) {
+      toast({ title: "Please enter a campaign name", variant: "destructive" });
+      return;
+    }
+    if (!newCampaign.templateId) {
+      toast({ title: "Please select a template", variant: "destructive" });
+      return;
+    }
+    if (newCampaign.smtpAccountIds.length === 0) {
+      toast({ title: "Please select at least one SMTP account", variant: "destructive" });
       return;
     }
     createMutation.mutate(newCampaign);
@@ -195,7 +223,7 @@ export default function CampaignsPage() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Name</TableHead>
-                  <TableHead>Subject</TableHead>
+                  <TableHead>Template</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>Sent</TableHead>
                   <TableHead>Opens</TableHead>
@@ -208,7 +236,9 @@ export default function CampaignsPage() {
                 {filteredCampaigns.map((campaign) => (
                   <TableRow key={campaign.id} data-testid={`row-campaign-${campaign.id}`}>
                     <TableCell className="font-medium">{campaign.name}</TableCell>
-                    <TableCell className="max-w-[200px] truncate">{campaign.subject}</TableCell>
+                    <TableCell className="max-w-[200px] truncate">
+                      {templates?.find(t => t.id === campaign.templateId)?.name || campaign.subject || "-"}
+                    </TableCell>
                     <TableCell>
                       <StatusBadge status={campaign.status} testId={`badge-status-${campaign.id}`} />
                     </TableCell>
@@ -275,7 +305,7 @@ export default function CampaignsPage() {
           <DialogHeader>
             <DialogTitle>Create New Campaign</DialogTitle>
             <DialogDescription>
-              Set up a new email campaign. You can add recipients and configure sending options later.
+              Set up a new email campaign. Select a template and the SMTP accounts to use for sending.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-4">
@@ -290,54 +320,67 @@ export default function CampaignsPage() {
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="campaign-subject">Email Subject *</Label>
-              <Input
-                id="campaign-subject"
-                placeholder="e.g., Introducing our new product..."
-                value={newCampaign.subject}
-                onChange={(e) => setNewCampaign({ ...newCampaign, subject: e.target.value })}
-                data-testid="input-campaign-subject"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="smtp-account">SMTP Account</Label>
+              <Label htmlFor="template">Email Template *</Label>
               <Select
-                value={newCampaign.smtpAccountId}
-                onValueChange={(value) => setNewCampaign({ ...newCampaign, smtpAccountId: value })}
+                value={newCampaign.templateId}
+                onValueChange={(value) => setNewCampaign({ ...newCampaign, templateId: value })}
               >
-                <SelectTrigger id="smtp-account" data-testid="select-smtp-account">
-                  <SelectValue placeholder="Select SMTP account" />
+                <SelectTrigger id="template" data-testid="select-template">
+                  <SelectValue placeholder="Select a template" />
                 </SelectTrigger>
                 <SelectContent>
-                  {smtpAccounts?.map((account) => (
-                    <SelectItem key={account.id} value={account.id}>
-                      {account.label} ({account.fromEmail})
-                    </SelectItem>
-                  ))}
+                  {templates?.length === 0 ? (
+                    <SelectItem value="" disabled>No templates available</SelectItem>
+                  ) : (
+                    templates?.map((template) => (
+                      <SelectItem key={template.id} value={template.id}>
+                        {template.name} - {template.subject}
+                      </SelectItem>
+                    ))
+                  )}
                 </SelectContent>
               </Select>
+              {templates?.length === 0 && (
+                <p className="text-sm text-muted-foreground">
+                  Create templates in the Templates page first.
+                </p>
+              )}
             </div>
             <div className="space-y-2">
-              <Label htmlFor="campaign-content">Email Content (HTML)</Label>
-              <Textarea
-                id="campaign-content"
-                placeholder="Enter your email HTML content here..."
-                rows={6}
-                value={newCampaign.htmlContent}
-                onChange={(e) => setNewCampaign({ ...newCampaign, htmlContent: e.target.value })}
-                data-testid="textarea-campaign-content"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="campaign-text">Plain Text Version</Label>
-              <Textarea
-                id="campaign-text"
-                placeholder="Plain text fallback for email clients that don't support HTML..."
-                rows={4}
-                value={newCampaign.textContent}
-                onChange={(e) => setNewCampaign({ ...newCampaign, textContent: e.target.value })}
-                data-testid="textarea-campaign-text"
-              />
+              <Label>SMTP Accounts *</Label>
+              <p className="text-sm text-muted-foreground mb-2">
+                Select which SMTP accounts to use for this campaign. Emails will rotate across selected accounts.
+              </p>
+              {smtpAccounts?.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  Add SMTP accounts in Settings first.
+                </p>
+              ) : (
+                <div className="space-y-2 border rounded-md p-3 max-h-48 overflow-y-auto">
+                  {smtpAccounts?.map((account) => (
+                    <div key={account.id} className="flex items-center gap-3">
+                      <Checkbox
+                        id={`smtp-${account.id}`}
+                        checked={newCampaign.smtpAccountIds.includes(account.id)}
+                        onCheckedChange={() => toggleSmtpAccount(account.id)}
+                        data-testid={`checkbox-smtp-${account.id}`}
+                      />
+                      <label
+                        htmlFor={`smtp-${account.id}`}
+                        className="text-sm cursor-pointer flex-1"
+                      >
+                        <span className="font-medium">{account.label}</span>
+                        <span className="text-muted-foreground ml-2">({account.fromEmail})</span>
+                      </label>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {newCampaign.smtpAccountIds.length > 0 && (
+                <p className="text-sm text-muted-foreground">
+                  {newCampaign.smtpAccountIds.length} account(s) selected
+                </p>
+              )}
             </div>
           </div>
           <DialogFooter>

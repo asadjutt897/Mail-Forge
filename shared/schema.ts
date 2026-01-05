@@ -37,8 +37,10 @@ export type SmtpAccount = typeof smtpAccounts.$inferSelect;
 export const campaigns = pgTable("campaigns", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   smtpAccountId: varchar("smtp_account_id"),
+  smtpAccountIds: text("smtp_account_ids").array(), // Array of selected SMTP account IDs for this campaign
+  templateId: varchar("template_id"), // Reference to email template
   name: text("name").notNull(),
-  subject: text("subject").notNull(),
+  subject: text("subject"), // Can be null if using template
   htmlContent: text("html_content"),
   textContent: text("text_content"),
   status: text("status").notNull().default("draft"), // draft, scheduled, sending, paused, completed
