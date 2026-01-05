@@ -337,7 +337,37 @@ export async function registerRoutes(
   app.get("/api/campaigns", async (req, res) => {
     try {
       const campaigns = await storage.getCampaigns();
-      res.json(campaigns);
+      
+      // Recalculate stats from recipients for each campaign
+      const enrichedCampaigns = await Promise.all(
+        campaigns.map(async (campaign) => {
+          const recipients = await storage.getCampaignRecipients(campaign.id);
+          const sentCount = recipients.filter(r => r.status === "sent" || r.status === "opened" || r.status === "clicked").length;
+          const openCount = recipients.filter(r => r.status === "opened" || r.status === "clicked" || r.openedAt).length;
+          const clickCount = recipients.filter(r => r.status === "clicked" || r.clickedAt).length;
+          const bounceCount = recipients.filter(r => r.status === "bounced").length;
+          const pendingCount = recipients.filter(r => r.status === "pending").length;
+          
+          // Determine status based on recipients
+          let status = campaign.status;
+          if (campaign.status === "sending" && pendingCount === 0 && recipients.length > 0) {
+            status = "completed";
+            // Update the campaign status in the database
+            await storage.updateCampaign(campaign.id, { status: "completed", sentCount, openCount, clickCount, bounceCount });
+          }
+          
+          return {
+            ...campaign,
+            status,
+            sentCount,
+            openCount,
+            clickCount,
+            bounceCount,
+          };
+        })
+      );
+      
+      res.json(enrichedCampaigns);
     } catch (error) {
       res.status(500).json({ error: "Failed to get campaigns" });
     }
