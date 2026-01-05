@@ -52,7 +52,7 @@ export default function SequencesPage() {
         sendAtTime: step.sendAtTime,
         useSpecificTime: step.useSpecificTime,
       }));
-      return apiRequest("/api/sequences", { method: "POST", body: JSON.stringify({ ...data, steps: mappedSteps }) });
+      return apiRequest("POST", "/api/sequences", { ...data, steps: mappedSteps });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/sequences"] });
@@ -68,7 +68,7 @@ export default function SequencesPage() {
 
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
-      return apiRequest(`/api/sequences/${id}`, { method: "DELETE" });
+      return apiRequest("DELETE", `/api/sequences/${id}`);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/sequences"] });
@@ -81,7 +81,7 @@ export default function SequencesPage() {
 
   const toggleStatusMutation = useMutation({
     mutationFn: async ({ id, status }: { id: string; status: string }) => {
-      return apiRequest(`/api/sequences/${id}`, { method: "PATCH", body: JSON.stringify({ status }) });
+      return apiRequest("PATCH", `/api/sequences/${id}`, { status });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/sequences"] });
