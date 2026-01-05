@@ -19,14 +19,31 @@ Before you begin, you need to install the following on your Windows computer:
 4. After installation, open **pgAdmin** (installed with PostgreSQL)
 5. Create a new database called `coldreach`
 
-## Setup Steps
+## Quick Setup (Using Scripts)
 
 ### Step 1: Download the Project
 1. Click the three dots menu in Replit
 2. Select "Download as zip"
 3. Extract the zip file to a folder on your computer (e.g., `C:\ColdReach`)
 
-### Step 2: Open Command Prompt
+### Step 2: First Time Setup
+1. Double-click **install.bat**
+2. Follow the prompts
+3. When asked, edit the `.env` file and replace `YOUR_PASSWORD` with your PostgreSQL password
+
+### Step 3: Start the Application
+Double-click **start.bat** - your browser will open automatically!
+
+### Step 4: Stop the Application
+Double-click **stop.bat** to shut down the server.
+
+---
+
+## Manual Setup (Alternative)
+
+If the scripts don't work, follow these manual steps:
+
+### Step 1: Open Command Prompt
 1. Press `Windows + R`
 2. Type `cmd` and press Enter
 3. Navigate to your project folder:
@@ -34,13 +51,13 @@ Before you begin, you need to install the following on your Windows computer:
    cd C:\ColdReach
    ```
 
-### Step 3: Install Dependencies
+### Step 2: Install Dependencies
 Run this command:
 ```
 npm install
 ```
 
-### Step 4: Set Up Environment Variables
+### Step 3: Set Up Environment Variables
 Create a file called `.env` in the project folder with this content:
 ```
 DATABASE_URL=postgresql://postgres:YOUR_PASSWORD@localhost:5432/coldreach
@@ -50,38 +67,25 @@ PORT=5000
 ```
 Replace `YOUR_PASSWORD` with your PostgreSQL password.
 
-### Step 5: Set Up the Database
+### Step 4: Set Up the Database
 Run this command to create the database tables:
 ```
 npm run db:push
 ```
 
-### Step 6: Build the Application
+### Step 5: Build the Application
 ```
 npm run build
 ```
 
-### Step 7: Start the Application
+### Step 6: Start the Application
 ```
 npm start
 ```
 
 The app will be available at: **http://localhost:5000**
 
-## Creating a Desktop Shortcut
-
-1. Right-click on your Desktop
-2. Select "New" > "Shortcut"
-3. Enter this as the location:
-   ```
-   cmd /k "cd /d C:\ColdReach && npm start"
-   ```
-4. Name it "ColdReach"
-5. Click Finish
-
-Now you can double-click the shortcut to start the app!
-
-## Stopping the Application
+## Stopping the Application (Manual)
 
 Press `Ctrl + C` in the command prompt window to stop the app.
 
