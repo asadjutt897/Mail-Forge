@@ -2,6 +2,7 @@ import express, { type Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
 import { serveStatic } from "./static";
 import { createServer } from "http";
+import { processSequenceEnrollments } from "./email-sender";
 
 const app = express();
 const httpServer = createServer(app);
@@ -93,6 +94,18 @@ app.use((req, res, next) => {
     },
     () => {
       log(`serving on port ${port}`);
+      
+      // Start background job to process sequence enrollments every 30 seconds
+      setInterval(async () => {
+        try {
+          const result = await processSequenceEnrollments();
+          if (result.sent > 0 || result.failed > 0) {
+            log(`Sequence processor: sent ${result.sent}, failed ${result.failed}`, "sequence");
+          }
+        } catch (error: any) {
+          log(`Sequence processor error: ${error.message}`, "sequence");
+        }
+      }, 30000); // Check every 30 seconds
     },
   );
 })();

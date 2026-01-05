@@ -192,6 +192,13 @@ export async function processCampaignQueue(campaignId: string): Promise<{
 
   const allowedSmtpIds = campaign.smtpAccountIds || null;
 
+  // For sequence campaigns, get the sequence steps
+  let sequenceSteps: any[] = [];
+  if (campaign.campaignType === "sequence" && campaign.sequenceId) {
+    sequenceSteps = await storage.getSequenceSteps(campaign.sequenceId);
+    sequenceSteps.sort((a, b) => a.stepOrder - b.stepOrder);
+  }
+
   const recipients = await storage.getCampaignRecipients(campaignId);
   const pendingRecipients = recipients.filter((r) => r.status === "pending" || r.status === "queued");
 
@@ -214,7 +221,19 @@ export async function processCampaignQueue(campaignId: string): Promise<{
       continue;
     }
 
-    const result = await sendSingleEmail(campaign, recipient, lead, smtpAccount);
+    // For sequence campaigns, use the first step's content
+    let emailCampaign = campaign;
+    if (campaign.campaignType === "sequence" && sequenceSteps.length > 0) {
+      const firstStep = sequenceSteps[0];
+      emailCampaign = {
+        ...campaign,
+        subject: firstStep.subject,
+        htmlContent: firstStep.htmlContent,
+        textContent: firstStep.textContent,
+      };
+    }
+
+    const result = await sendSingleEmail(emailCampaign, recipient, lead, smtpAccount);
 
     if (result.success) {
       await storage.updateCampaignRecipient(recipient.id, {
@@ -222,6 +241,11 @@ export async function processCampaignQueue(campaignId: string): Promise<{
         sendAttemptedAt: new Date().toISOString(),
       });
       sent++;
+
+      // For sequences, create enrollment and schedule next steps
+      if (campaign.campaignType === "sequence" && campaign.sequenceId && sequenceSteps.length > 1) {
+        await createSequenceEnrollment(campaign.sequenceId, lead.id, sequenceSteps);
+      }
     } else {
       await storage.updateCampaignRecipient(recipient.id, {
         status: "failed",
@@ -238,13 +262,145 @@ export async function processCampaignQueue(campaignId: string): Promise<{
   const updatedRecipients = await storage.getCampaignRecipients(campaignId);
   const remaining = updatedRecipients.filter((r) => r.status === "pending" || r.status === "queued").length;
 
+  // For sequence campaigns, don't mark as completed - mark as "in_sequence"
+  const newStatus = remaining === 0 
+    ? (campaign.campaignType === "sequence" && sequenceSteps.length > 1 ? "in_sequence" : "completed")
+    : "sending";
+
   await storage.updateCampaign(campaignId, {
     sentCount: (campaign.sentCount || 0) + sent,
     bounceCount: (campaign.bounceCount || 0) + failed,
-    status: remaining === 0 ? "completed" : "sending",
+    status: newStatus,
   });
 
   return { sent, failed, remaining };
+}
+
+// Create enrollment for a lead in a sequence and schedule next step
+async function createSequenceEnrollment(sequenceId: string, leadId: string, steps: any[]): Promise<void> {
+  const now = new Date();
+  const secondStep = steps[1];
+  
+  // Calculate when the next email should be sent
+  const delayMs = 
+    ((secondStep.delayDays || 0) * 24 * 60 * 60 * 1000) +
+    ((secondStep.delayHours || 0) * 60 * 60 * 1000) +
+    ((secondStep.delayMinutes || 0) * 60 * 1000);
+  
+  const nextSendAt = new Date(now.getTime() + delayMs);
+
+  await storage.createSequenceEnrollment({
+    sequenceId,
+    leadId,
+    currentStep: 2, // They've received step 1, now waiting for step 2
+    status: "active",
+    enrolledAt: now.toISOString(),
+    nextSendAt: nextSendAt.toISOString(),
+  });
+}
+
+// Process pending sequence enrollments - sends scheduled emails
+export async function processSequenceEnrollments(): Promise<{
+  sent: number;
+  failed: number;
+}> {
+  const now = new Date();
+  const enrollments = await storage.getActiveEnrollmentsForSending();
+  
+  let sent = 0;
+  let failed = 0;
+
+  for (const enrollment of enrollments) {
+    // Check if it's time to send
+    if (new Date(enrollment.nextSendAt) > now) {
+      continue;
+    }
+
+    // Get the sequence and steps
+    const sequence = await storage.getEmailSequence(enrollment.sequenceId);
+    if (!sequence || !sequence.isActive) {
+      await storage.updateSequenceEnrollment(enrollment.id, { status: "cancelled" });
+      continue;
+    }
+
+    const steps = await storage.getSequenceSteps(enrollment.sequenceId);
+    steps.sort((a, b) => a.stepOrder - b.stepOrder);
+
+    const currentStepIndex = enrollment.currentStep - 1; // currentStep is 1-indexed
+    if (currentStepIndex >= steps.length) {
+      // All steps completed
+      await storage.updateSequenceEnrollment(enrollment.id, { 
+        status: "completed",
+        completedAt: now.toISOString()
+      });
+      continue;
+    }
+
+    const currentStep = steps[currentStepIndex];
+    const lead = await storage.getLead(enrollment.leadId);
+    if (!lead) {
+      await storage.updateSequenceEnrollment(enrollment.id, { status: "cancelled" });
+      continue;
+    }
+
+    // Get an SMTP account
+    const smtpAccount = await rotator.getNextAccount();
+    if (!smtpAccount) {
+      console.log("No SMTP account available for sequence email");
+      continue;
+    }
+
+    // Create a mock campaign object for sending
+    const mockCampaign = {
+      id: enrollment.sequenceId,
+      subject: currentStep.subject,
+      htmlContent: currentStep.htmlContent,
+      textContent: currentStep.textContent,
+    } as any;
+
+    const mockRecipient = {
+      id: enrollment.id,
+    } as any;
+
+    const result = await sendSingleEmail(mockCampaign, mockRecipient, lead, smtpAccount);
+
+    if (result.success) {
+      sent++;
+      
+      // Check if there are more steps
+      const nextStepIndex = currentStepIndex + 1;
+      if (nextStepIndex < steps.length) {
+        const nextStep = steps[nextStepIndex];
+        const delayMs = 
+          ((nextStep.delayDays || 0) * 24 * 60 * 60 * 1000) +
+          ((nextStep.delayHours || 0) * 60 * 60 * 1000) +
+          ((nextStep.delayMinutes || 0) * 60 * 1000);
+        
+        const nextSendAt = new Date(now.getTime() + delayMs);
+        
+        await storage.updateSequenceEnrollment(enrollment.id, {
+          currentStep: enrollment.currentStep + 1,
+          nextSendAt: nextSendAt.toISOString(),
+          lastSentAt: now.toISOString(),
+        });
+      } else {
+        // Sequence completed
+        await storage.updateSequenceEnrollment(enrollment.id, {
+          status: "completed",
+          completedAt: now.toISOString(),
+          lastSentAt: now.toISOString(),
+        });
+      }
+    } else {
+      failed++;
+      console.log(`Failed to send sequence email: ${result.error}`);
+    }
+
+    // Throttle between sends
+    await new Promise(resolve => setTimeout(resolve, 5000));
+  }
+
+  return { sent, failed };
 }
 
 export async function queueCampaignEmails(campaignId: string): Promise<number> {
