@@ -412,17 +412,25 @@ export default function SettingsPage() {
                       )}
                     </TableCell>
                     <TableCell>
-                      {account.isActive ? (
-                        <div className="flex items-center gap-1 text-green-600 dark:text-green-400">
-                          <CheckCircle className="h-4 w-4" />
-                          <span className="text-sm">Active</span>
-                        </div>
-                      ) : (
-                        <div className="flex items-center gap-1 text-muted-foreground">
-                          <XCircle className="h-4 w-4" />
-                          <span className="text-sm">Inactive</span>
-                        </div>
-                      )}
+                      <div className="space-y-1">
+                        {account.isActive ? (
+                          <div className="flex items-center gap-1 text-green-600 dark:text-green-400">
+                            <CheckCircle className="h-4 w-4" />
+                            <span className="text-sm">Active</span>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-1 text-muted-foreground">
+                            <XCircle className="h-4 w-4" />
+                            <span className="text-sm">Inactive</span>
+                          </div>
+                        )}
+                        {!account.isVerified && (
+                          <div className="flex items-center gap-1 text-amber-600 dark:text-amber-400">
+                            <AlertCircle className="h-4 w-4" />
+                            <span className="text-xs">Needs testing</span>
+                          </div>
+                        )}
+                      </div>
                     </TableCell>
                     <TableCell>
                       <DropdownMenu>
