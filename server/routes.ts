@@ -978,7 +978,16 @@ export async function registerRoutes(
     try {
       const { campaignId, recipientId } = req.params;
       
-      // Record open event
+      // Only record open if recipient has actually been sent the email
+      const recipient = await storage.getCampaignRecipient(recipientId);
+      if (!recipient || recipient.status === "pending" || recipient.status === "queued") {
+        // Don't record opens for emails that haven't been sent yet
+        res.set("Content-Type", "image/gif");
+        res.set("Cache-Control", "no-cache, no-store, must-revalidate");
+        return res.send(Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64"));
+      }
+
+      // Record open event only for sent emails
       await storage.createTrackingEvent({
         campaignId,
         recipientId,
@@ -988,21 +997,20 @@ export async function registerRoutes(
         ip: req.ip || null,
       });
 
-      // Update recipient status
-      const recipient = await storage.getCampaignRecipient(recipientId);
-      if (recipient && recipient.status === "sent") {
+      // Update recipient status and campaign count only on first open
+      if (recipient.status === "sent") {
         await storage.updateCampaignRecipient(recipientId, {
           status: "opened",
           openedAt: new Date().toISOString(),
         });
-      }
-
-      // Update campaign open count
-      const campaign = await storage.getCampaign(campaignId);
-      if (campaign) {
-        await storage.updateCampaign(campaignId, {
-          openCount: (campaign.openCount || 0) + 1,
-        });
+        
+        // Only increment open count on first open (when status changes from sent to opened)
+        const campaign = await storage.getCampaign(campaignId);
+        if (campaign) {
+          await storage.updateCampaign(campaignId, {
+            openCount: (campaign.openCount || 0) + 1,
+          });
+        }
       }
 
       // Return 1x1 transparent GIF
