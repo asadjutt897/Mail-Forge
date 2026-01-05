@@ -111,6 +111,26 @@ async function createTransporter(account: SmtpAccount) {
   });
 }
 
+// Get the base URL for tracking - use REPLIT_DEV_DOMAIN or fallback
+function getBaseUrl(): string {
+  if (process.env.REPLIT_DEV_DOMAIN) {
+    return `https://${process.env.REPLIT_DEV_DOMAIN}`;
+  }
+  if (process.env.REPL_SLUG && process.env.REPL_OWNER) {
+    return `https://${process.env.REPL_SLUG}.${process.env.REPL_OWNER}.repl.co`;
+  }
+  return process.env.BASE_URL || "http://localhost:5000";
+}
+
+// Wrap links in HTML content with click tracking
+function wrapLinksWithTracking(html: string, campaignId: string, recipientId: string, baseUrl: string): string {
+  // Match href="..." patterns
+  return html.replace(/href="(https?:\/\/[^"]+)"/gi, (match, url) => {
+    const trackingUrl = `${baseUrl}/api/tracking/click/${campaignId}/${recipientId}?url=${encodeURIComponent(url)}`;
+    return `href="${trackingUrl}"`;
+  });
+}
+
 export async function sendSingleEmail(
   campaign: Campaign,
   recipient: CampaignRecipient,
@@ -119,9 +139,16 @@ export async function sendSingleEmail(
 ): Promise<SendResult> {
   try {
     const transporter = await createTransporter(smtpAccount);
+    const baseUrl = getBaseUrl();
 
-    const trackingPixel = `<img src="/api/tracking/pixel/${campaign.id}/${recipient.id}" width="1" height="1" alt="" style="display:none" />`;
+    // Use absolute URL for tracking pixel
+    const trackingPixel = `<img src="${baseUrl}/api/tracking/pixel/${campaign.id}/${recipient.id}" width="1" height="1" alt="" style="display:none" />`;
     let htmlContent = campaign.htmlContent || "";
+    
+    // Wrap links with click tracking
+    htmlContent = wrapLinksWithTracking(htmlContent, campaign.id, recipient.id, baseUrl);
+    
+    // Add tracking pixel
     if (htmlContent && !htmlContent.includes("/api/tracking/pixel/")) {
       htmlContent = htmlContent.replace("</body>", `${trackingPixel}</body>`);
       if (!htmlContent.includes("</body>")) {
