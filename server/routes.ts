@@ -13,6 +13,13 @@ import type {
   InsertTrackingEvent,
   InsertActivityLog
 } from "@shared/schema";
+import { 
+  performFullVerification, 
+  sendTestEmail, 
+  WARMUP_SCHEDULES, 
+  getWarmupLimit 
+} from "./smtp-verification";
+import { processCampaignQueue, queueCampaignEmails } from "./email-sender";
 
 // Helper to log activity
 async function logActivity(entityType: string, entityId: string | null, action: string, description?: string) {
@@ -211,25 +218,117 @@ export async function registerRoutes(
         return res.status(404).json({ error: "SMTP account not found" });
       }
 
-      const transporter = nodemailer.createTransport({
-        host: account.host,
-        port: account.port,
-        secure: account.encryption === "ssl",
-        auth: {
-          user: account.username,
-          pass: account.password,
+      const { testEmail } = req.body;
+      const result = await performFullVerification(
+        {
+          host: account.host,
+          port: account.port,
+          username: account.username,
+          password: account.password,
+          encryption: account.encryption,
+          fromEmail: account.fromEmail,
+          fromName: account.fromName,
         },
-        tls: account.encryption === "tls" ? { rejectUnauthorized: false } : undefined,
-      });
+        testEmail
+      );
 
-      try {
-        await transporter.verify();
-        res.json({ success: true, message: "SMTP connection successful" });
-      } catch (smtpError: any) {
-        res.json({ success: false, error: smtpError.message || "Connection failed" });
+      if (result.overall) {
+        await storage.updateSmtpAccount(account.id, {
+          isVerified: true,
+          verifiedAt: new Date().toISOString(),
+        });
+        await logActivity("smtp", account.id, "Verified SMTP account", account.label);
       }
+
+      res.json(result);
     } catch (error) {
       res.status(500).json({ error: "Failed to test SMTP account" });
+    }
+  });
+
+  app.post("/api/smtp/verify", async (req, res) => {
+    try {
+      const { host, port, username, password, encryption, fromEmail, fromName, testEmail } = req.body;
+
+      if (!host || !username || !password || !fromEmail) {
+        return res.status(400).json({ error: "Missing required fields" });
+      }
+
+      const result = await performFullVerification(
+        { host, port: port || 587, username, password, encryption: encryption || "tls", fromEmail, fromName },
+        testEmail
+      );
+
+      res.json(result);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to verify SMTP configuration" });
+    }
+  });
+
+  app.post("/api/smtp/send-test", async (req, res) => {
+    try {
+      const { host, port, username, password, encryption, fromEmail, fromName, testEmail } = req.body;
+
+      if (!host || !username || !password || !fromEmail || !testEmail) {
+        return res.status(400).json({ error: "Missing required fields" });
+      }
+
+      const result = await sendTestEmail(
+        { host, port: port || 587, username, password, encryption: encryption || "tls", fromEmail, fromName },
+        testEmail
+      );
+
+      res.json(result);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to send test email" });
+    }
+  });
+
+  app.get("/api/warmup-schedules", async (req, res) => {
+    res.json(WARMUP_SCHEDULES);
+  });
+
+  app.post("/api/smtp-accounts/:id/warmup/start", async (req, res) => {
+    try {
+      const account = await storage.getSmtpAccount(req.params.id);
+      if (!account) {
+        return res.status(404).json({ error: "SMTP account not found" });
+      }
+
+      if (!account.isVerified) {
+        return res.status(400).json({ error: "SMTP account must be verified before starting warmup" });
+      }
+
+      const updated = await storage.updateSmtpAccount(account.id, {
+        warmupEnabled: true,
+        warmupStage: 1,
+        warmupStartedAt: new Date().toISOString(),
+        currentDayCount: 0,
+        lastSendDate: new Date().toISOString().split("T")[0],
+      });
+
+      await logActivity("smtp", account.id, "Started warmup", account.label);
+      res.json(maskSmtpAccount(updated));
+    } catch (error) {
+      res.status(500).json({ error: "Failed to start warmup" });
+    }
+  });
+
+  app.post("/api/smtp-accounts/:id/warmup/stop", async (req, res) => {
+    try {
+      const account = await storage.getSmtpAccount(req.params.id);
+      if (!account) {
+        return res.status(404).json({ error: "SMTP account not found" });
+      }
+
+      const updated = await storage.updateSmtpAccount(account.id, {
+        warmupEnabled: false,
+      });
+
+      await logActivity("smtp", account.id, "Stopped warmup", account.label);
+      res.json(maskSmtpAccount(updated));
+    } catch (error) {
+      res.status(500).json({ error: "Failed to stop warmup" });
     }
   });
 
@@ -303,84 +402,37 @@ export async function registerRoutes(
         return res.status(404).json({ error: "Campaign not found" });
       }
 
-      // Get recipients
       const recipients = await storage.getCampaignRecipients(req.params.id);
       if (recipients.length === 0) {
         return res.status(400).json({ error: "No recipients in campaign" });
       }
 
-      // Get SMTP account
-      if (!campaign.smtpAccountId) {
-        return res.status(400).json({ error: "No SMTP account configured" });
+      const activeSmtpAccounts = await storage.getActiveSmtpAccountsForRotation();
+      if (activeSmtpAccounts.length === 0) {
+        return res.status(400).json({ error: "No verified SMTP accounts available for sending" });
       }
 
-      const smtpAccount = await storage.getSmtpAccount(campaign.smtpAccountId);
-      if (!smtpAccount) {
-        return res.status(400).json({ error: "SMTP account not found" });
-      }
-
-      // Update campaign status
       await storage.updateCampaign(req.params.id, { status: "sending" });
 
-      // Create transporter
-      const transporter = nodemailer.createTransport({
-        host: smtpAccount.host,
-        port: smtpAccount.port,
-        secure: smtpAccount.encryption === "ssl",
-        auth: {
-          user: smtpAccount.username,
-          pass: smtpAccount.password,
-        },
-        tls: smtpAccount.encryption === "tls" ? { rejectUnauthorized: false } : undefined,
+      const result = await processCampaignQueue(req.params.id);
+
+      await logActivity(
+        "campaign",
+        req.params.id,
+        "Campaign sending",
+        `Sent: ${result.sent}, Failed: ${result.failed}, Remaining: ${result.remaining}`
+      );
+
+      res.json({
+        success: true,
+        sentCount: result.sent,
+        failedCount: result.failed,
+        remainingCount: result.remaining,
+        status: result.remaining === 0 ? "completed" : "sending",
       });
-
-      // Send emails (simplified - in production this would be queued)
-      let sentCount = 0;
-      let bounceCount = 0;
-
-      for (const recipient of recipients) {
-        if (recipient.status !== "pending") continue;
-
-        const lead = await storage.getLead(recipient.leadId);
-        if (!lead) continue;
-
-        try {
-          await transporter.sendMail({
-            from: `"${smtpAccount.fromName}" <${smtpAccount.fromEmail}>`,
-            to: lead.email,
-            subject: campaign.subject,
-            html: campaign.htmlContent || undefined,
-            text: campaign.textContent || undefined,
-            replyTo: smtpAccount.replyTo || undefined,
-          });
-
-          await storage.updateCampaignRecipient(recipient.id, {
-            status: "sent",
-            sendAttemptedAt: new Date().toISOString(),
-          });
-          sentCount++;
-        } catch (error) {
-          await storage.updateCampaignRecipient(recipient.id, {
-            status: "bounced",
-            sendAttemptedAt: new Date().toISOString(),
-            bounceReason: "Delivery failed",
-          });
-          bounceCount++;
-        }
-      }
-
-      // Update campaign stats
-      await storage.updateCampaign(req.params.id, {
-        status: "completed",
-        sentCount: (campaign.sentCount || 0) + sentCount,
-        bounceCount: (campaign.bounceCount || 0) + bounceCount,
-      });
-
-      await logActivity("campaign", req.params.id, "Started campaign", `Sent: ${sentCount}, Bounced: ${bounceCount}`);
-      
-      res.json({ success: true, sentCount, bounceCount });
-    } catch (error) {
-      res.status(500).json({ error: "Failed to start campaign" });
+    } catch (error: any) {
+      console.error("Campaign start error:", error);
+      res.status(500).json({ error: error.message || "Failed to start campaign" });
     }
   });
 

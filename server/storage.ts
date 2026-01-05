@@ -20,6 +20,8 @@ import {
   type ActivityLog,
   type InsertActivityLog,
   type DashboardStats,
+  type EmailQueue,
+  type InsertEmailQueue,
   users,
   smtpAccounts,
   campaigns,
@@ -30,9 +32,10 @@ import {
   leadExtractionJobs,
   trackingEvents,
   activityLogs,
+  emailQueue,
 } from "@shared/schema";
 import { db } from "./db";
-import { eq, desc, sql } from "drizzle-orm";
+import { eq, desc, sql, and, asc } from "drizzle-orm";
 
 export interface IStorage {
   getUser(id: string): Promise<User | undefined>;
@@ -85,6 +88,13 @@ export interface IStorage {
   createActivityLog(log: InsertActivityLog): Promise<ActivityLog>;
 
   getDashboardStats(): Promise<DashboardStats>;
+
+  getEmailQueue(status?: string): Promise<EmailQueue[]>;
+  createEmailQueueItem(item: InsertEmailQueue): Promise<EmailQueue>;
+  bulkCreateEmailQueueItems(items: InsertEmailQueue[]): Promise<EmailQueue[]>;
+  updateEmailQueueItem(id: string, item: Partial<InsertEmailQueue>): Promise<EmailQueue | undefined>;
+  getNextQueuedEmail(smtpAccountId?: string): Promise<EmailQueue | undefined>;
+  getActiveSmtpAccountsForRotation(): Promise<SmtpAccount[]>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -304,6 +314,50 @@ export class DatabaseStorage implements IStorage {
       verifiedEmails: verifiedCount?.count || 0,
       invalidEmails: invalidCount?.count || 0,
     };
+  }
+
+  async getEmailQueue(status?: string): Promise<EmailQueue[]> {
+    if (status) {
+      return db.select().from(emailQueue).where(eq(emailQueue.status, status)).orderBy(asc(emailQueue.priority), asc(emailQueue.createdAt));
+    }
+    return db.select().from(emailQueue).orderBy(asc(emailQueue.priority), asc(emailQueue.createdAt));
+  }
+
+  async createEmailQueueItem(item: InsertEmailQueue): Promise<EmailQueue> {
+    const [created] = await db.insert(emailQueue).values(item).returning();
+    return created;
+  }
+
+  async bulkCreateEmailQueueItems(items: InsertEmailQueue[]): Promise<EmailQueue[]> {
+    if (items.length === 0) return [];
+    const created = await db.insert(emailQueue).values(items).returning();
+    return created;
+  }
+
+  async updateEmailQueueItem(id: string, item: Partial<InsertEmailQueue>): Promise<EmailQueue | undefined> {
+    const [updated] = await db.update(emailQueue).set(item).where(eq(emailQueue.id, id)).returning();
+    return updated || undefined;
+  }
+
+  async getNextQueuedEmail(smtpAccountId?: string): Promise<EmailQueue | undefined> {
+    if (smtpAccountId) {
+      const [item] = await db.select().from(emailQueue)
+        .where(and(eq(emailQueue.status, "queued"), eq(emailQueue.smtpAccountId, smtpAccountId)))
+        .orderBy(asc(emailQueue.priority), asc(emailQueue.createdAt))
+        .limit(1);
+      return item || undefined;
+    }
+    const [item] = await db.select().from(emailQueue)
+      .where(eq(emailQueue.status, "queued"))
+      .orderBy(asc(emailQueue.priority), asc(emailQueue.createdAt))
+      .limit(1);
+    return item || undefined;
+  }
+
+  async getActiveSmtpAccountsForRotation(): Promise<SmtpAccount[]> {
+    return db.select().from(smtpAccounts)
+      .where(and(eq(smtpAccounts.isActive, true), eq(smtpAccounts.isVerified, true)))
+      .orderBy(asc(smtpAccounts.rotationPriority));
   }
 }
 

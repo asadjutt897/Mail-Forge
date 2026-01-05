@@ -17,6 +17,16 @@ export const smtpAccounts = pgTable("smtp_accounts", {
   replyTo: text("reply_to"),
   dailyLimit: integer("daily_limit").default(500),
   isActive: boolean("is_active").default(true),
+  isVerified: boolean("is_verified").default(false),
+  verifiedAt: text("verified_at"),
+  warmupEnabled: boolean("warmup_enabled").default(false),
+  warmupStage: integer("warmup_stage").default(0), // 0=not started, 1-5=warmup stages
+  warmupStartedAt: text("warmup_started_at"),
+  currentDayCount: integer("current_day_count").default(0),
+  lastSendDate: text("last_send_date"),
+  throttleDelay: integer("throttle_delay").default(10), // seconds between emails
+  hourlyLimit: integer("hourly_limit").default(50),
+  rotationPriority: integer("rotation_priority").default(1), // 1=highest priority
 });
 
 export const insertSmtpAccountSchema = createInsertSchema(smtpAccounts).omit({ id: true });
@@ -157,6 +167,25 @@ export const insertActivityLogSchema = createInsertSchema(activityLogs).omit({ i
 export type InsertActivityLog = z.infer<typeof insertActivityLogSchema>;
 export type ActivityLog = typeof activityLogs.$inferSelect;
 
+// Email Queue - for scheduled/throttled sending
+export const emailQueue = pgTable("email_queue", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  campaignId: varchar("campaign_id").notNull(),
+  recipientId: varchar("recipient_id").notNull(),
+  smtpAccountId: varchar("smtp_account_id"),
+  status: text("status").notNull().default("queued"), // queued, processing, sent, failed
+  priority: integer("priority").default(5), // 1=highest, 10=lowest
+  scheduledAt: text("scheduled_at"),
+  processedAt: text("processed_at"),
+  attempts: integer("attempts").default(0),
+  errorMessage: text("error_message"),
+  createdAt: text("created_at").notNull(),
+});
+
+export const insertEmailQueueSchema = createInsertSchema(emailQueue).omit({ id: true });
+export type InsertEmailQueue = z.infer<typeof insertEmailQueueSchema>;
+export type EmailQueue = typeof emailQueue.$inferSelect;
+
 // Dashboard Stats type
 export type DashboardStats = {
   totalLeads: number;
@@ -167,6 +196,24 @@ export type DashboardStats = {
   bounceRate: number;
   verifiedEmails: number;
   invalidEmails: number;
+};
+
+// SMTP Verification Result type
+export type SmtpVerificationResult = {
+  connection: { success: boolean; message: string };
+  authentication: { success: boolean; message: string };
+  domainMx: { success: boolean; records: string[]; message: string };
+  domainSpf: { success: boolean; record: string | null; message: string };
+  testEmail: { success: boolean; message: string } | null;
+  overall: boolean;
+};
+
+// Warmup Schedule type
+export type WarmupSchedule = {
+  stage: number;
+  name: string;
+  dailyLimit: number;
+  daysInStage: number;
 };
 
 // Users table (kept for compatibility)
