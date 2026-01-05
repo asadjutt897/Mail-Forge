@@ -14,17 +14,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, BarChart, Bar } from "recharts";
-import type { DashboardStats, ActivityLog } from "@shared/schema";
-
-const mockChartData = [
-  { name: "Mon", sent: 120, opened: 45, clicked: 12 },
-  { name: "Tue", sent: 150, opened: 62, clicked: 18 },
-  { name: "Wed", sent: 180, opened: 78, clicked: 25 },
-  { name: "Thu", sent: 140, opened: 55, clicked: 15 },
-  { name: "Fri", sent: 200, opened: 95, clicked: 35 },
-  { name: "Sat", sent: 80, opened: 32, clicked: 8 },
-  { name: "Sun", sent: 60, opened: 22, clicked: 5 },
-];
+import type { DashboardStats, ActivityLog, Campaign } from "@shared/schema";
 
 export default function DashboardPage() {
   const { data: stats, isLoading: statsLoading } = useQuery<DashboardStats>({
@@ -34,6 +24,52 @@ export default function DashboardPage() {
   const { data: activities, isLoading: activitiesLoading } = useQuery<ActivityLog[]>({
     queryKey: ["/api/activities"],
   });
+
+  const { data: campaigns } = useQuery<Campaign[]>({
+    queryKey: ["/api/campaigns"],
+  });
+
+  // Generate chart data from real campaigns
+  const campaignChartData = campaigns?.slice(0, 7).map((campaign) => ({
+    name: campaign.name.length > 10 ? campaign.name.substring(0, 10) + "..." : campaign.name,
+    sent: campaign.sentCount || 0,
+    opened: campaign.openCount || 0,
+    clicked: campaign.clickCount || 0,
+  })) || [];
+
+  // Generate performance data - aggregate last 7 days from campaigns
+  const performanceData = (() => {
+    if (!campaigns || campaigns.length === 0) {
+      return [{ name: "No data", sent: 0, opened: 0, clicked: 0 }];
+    }
+    
+    // Group campaigns by creation date (last 7 days)
+    const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const today = new Date();
+    const last7Days = Array.from({ length: 7 }, (_, i) => {
+      const date = new Date(today);
+      date.setDate(date.getDate() - (6 - i));
+      return {
+        name: days[date.getDay()],
+        date: date.toDateString(),
+        sent: 0,
+        opened: 0,
+        clicked: 0,
+      };
+    });
+
+    campaigns.forEach((campaign) => {
+      const campaignDate = new Date(campaign.createdAt || "").toDateString();
+      const dayData = last7Days.find((d) => d.date === campaignDate);
+      if (dayData) {
+        dayData.sent += campaign.sentCount || 0;
+        dayData.opened += campaign.openCount || 0;
+        dayData.clicked += campaign.clickCount || 0;
+      }
+    });
+
+    return last7Days;
+  })();
 
   return (
     <div className="p-6 space-y-6">
@@ -126,7 +162,7 @@ export default function DashboardPage() {
           <CardContent>
             <div className="h-[280px]">
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={mockChartData}>
+                <LineChart data={performanceData}>
                   <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
                   <XAxis dataKey="name" className="text-xs" tick={{ fill: 'hsl(var(--muted-foreground))' }} />
                   <YAxis className="text-xs" tick={{ fill: 'hsl(var(--muted-foreground))' }} />
@@ -183,7 +219,7 @@ export default function DashboardPage() {
           <CardContent>
             <div className="h-[240px]">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={mockChartData}>
+                <BarChart data={campaignChartData.length > 0 ? campaignChartData : [{ name: "No campaigns", sent: 0, opened: 0 }]}>
                   <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
                   <XAxis dataKey="name" className="text-xs" tick={{ fill: 'hsl(var(--muted-foreground))' }} />
                   <YAxis className="text-xs" tick={{ fill: 'hsl(var(--muted-foreground))' }} />
