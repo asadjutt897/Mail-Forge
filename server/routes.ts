@@ -1125,7 +1125,19 @@ export async function registerRoutes(
   app.get("/api/sequences", async (req, res) => {
     try {
       const sequences = await storage.getEmailSequences();
-      res.json(sequences);
+      // Add step count and enrollment count for each sequence
+      const sequencesWithCounts = await Promise.all(
+        sequences.map(async (sequence) => {
+          const steps = await storage.getSequenceSteps(sequence.id);
+          const enrollments = await storage.getSequenceEnrollments(sequence.id);
+          return {
+            ...sequence,
+            totalSteps: steps.length,
+            enrolledCount: enrollments.length,
+          };
+        })
+      );
+      res.json(sequencesWithCounts);
     } catch (error) {
       res.status(500).json({ error: "Failed to get sequences" });
     }

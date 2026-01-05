@@ -10,7 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, GitBranch, Play, Pause, Trash2, Clock, Mail, Users } from "lucide-react";
+import { Plus, GitBranch, Trash2, Clock, Mail, Users } from "lucide-react";
 import type { EmailSequence } from "@shared/schema";
 
 interface SequenceStep {
@@ -76,19 +76,6 @@ export default function SequencesPage() {
     },
     onError: () => {
       toast({ title: "Failed to delete sequence", variant: "destructive" });
-    },
-  });
-
-  const toggleStatusMutation = useMutation({
-    mutationFn: async ({ id, status }: { id: string; status: string }) => {
-      return apiRequest("PATCH", `/api/sequences/${id}`, { status });
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/sequences"] });
-      toast({ title: "Sequence status updated" });
-    },
-    onError: () => {
-      toast({ title: "Failed to update sequence", variant: "destructive" });
     },
   });
 
@@ -350,44 +337,21 @@ export default function SequencesPage() {
                       <CardDescription>{sequence.description}</CardDescription>
                     )}
                   </div>
-                  <Badge variant={sequence.status === "active" ? "default" : "secondary"}>
-                    {sequence.status}
-                  </Badge>
+                  <Badge variant="default">Active</Badge>
                 </div>
               </CardHeader>
               <CardContent>
                 <div className="flex items-center gap-4 text-sm text-muted-foreground mb-4 flex-wrap">
                   <div className="flex items-center gap-1">
                     <Mail className="h-4 w-4" />
-                    <span>{sequence.totalSteps || 0} steps</span>
+                    <span>{(sequence as any).totalSteps || 0} steps</span>
                   </div>
                   <div className="flex items-center gap-1">
                     <Users className="h-4 w-4" />
-                    <span>{sequence.enrolledCount || 0} enrolled</span>
+                    <span>{(sequence as any).enrolledCount || 0} enrolled</span>
                   </div>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => toggleStatusMutation.mutate({
-                      id: sequence.id,
-                      status: sequence.status === "active" ? "paused" : "active"
-                    })}
-                    data-testid={`button-toggle-sequence-${sequence.id}`}
-                  >
-                    {sequence.status === "active" ? (
-                      <>
-                        <Pause className="h-3 w-3 mr-1" />
-                        Pause
-                      </>
-                    ) : (
-                      <>
-                        <Play className="h-3 w-3 mr-1" />
-                        Activate
-                      </>
-                    )}
-                  </Button>
                   <Button
                     variant="outline"
                     size="sm"
