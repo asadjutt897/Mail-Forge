@@ -20,6 +20,7 @@ import {
   getWarmupLimit 
 } from "./smtp-verification";
 import { processCampaignQueue, queueCampaignEmails } from "./email-sender";
+import { verifyEmailAdvanced, bulkVerifyEmails } from "./email-verifier";
 
 // Helper to log activity
 async function logActivity(entityType: string, entityId: string | null, action: string, description?: string) {
@@ -647,12 +648,11 @@ export async function registerRoutes(
 
   app.post("/api/verifications", async (req, res) => {
     try {
-      const { leadIds } = req.body;
+      const { leadIds, deepCheck = false } = req.body;
       if (!Array.isArray(leadIds) || leadIds.length === 0) {
         return res.status(400).json({ error: "No leads provided" });
       }
 
-      // Create job
       const job = await storage.createVerificationJob({
         status: "running",
         total: leadIds.length,
@@ -662,7 +662,6 @@ export async function registerRoutes(
         createdAt: new Date().toISOString(),
       });
 
-      // Process verifications (synchronously for MVP)
       let valid = 0;
       let invalid = 0;
       let risky = 0;
@@ -671,7 +670,7 @@ export async function registerRoutes(
         const lead = await storage.getLead(leadId);
         if (!lead) continue;
 
-        const result = verifyEmail(lead.email);
+        const result = await verifyEmailAdvanced(lead.email, deepCheck);
 
         await storage.createVerificationResult({
           jobId: job.id,
@@ -682,7 +681,6 @@ export async function registerRoutes(
           score: result.score,
         });
 
-        // Update lead status
         await storage.updateLead(leadId, { verificationStatus: result.status });
 
         if (result.status === "valid") valid++;
@@ -690,7 +688,6 @@ export async function registerRoutes(
         else risky++;
       }
 
-      // Update job
       await storage.updateVerificationJob(job.id, {
         status: "completed",
         valid,
@@ -703,8 +700,24 @@ export async function registerRoutes(
 
       const updatedJob = await storage.getVerificationJob(job.id);
       res.json(updatedJob);
-    } catch (error) {
-      res.status(500).json({ error: "Failed to start verification" });
+    } catch (error: any) {
+      console.error("Verification error:", error);
+      res.status(500).json({ error: error.message || "Failed to start verification" });
+    }
+  });
+
+  app.post("/api/verify-single", async (req, res) => {
+    try {
+      const { email, deepCheck = true } = req.body;
+      if (!email) {
+        return res.status(400).json({ error: "Email is required" });
+      }
+
+      const result = await verifyEmailAdvanced(email, deepCheck);
+      res.json(result);
+    } catch (error: any) {
+      console.error("Single verification error:", error);
+      res.status(500).json({ error: error.message || "Verification failed" });
     }
   });
 
