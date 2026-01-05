@@ -15,6 +15,10 @@ import LeadsPage from "@/pages/leads";
 import VerificationPage from "@/pages/verification";
 import ExtractorPage from "@/pages/extractor";
 import SettingsPage from "@/pages/settings";
+import TemplatesPage from "@/pages/templates";
+import SequencesPage from "@/pages/sequences";
+import AnalyticsPage from "@/pages/analytics";
+import SuppressionPage from "@/pages/suppression";
 
 function Router() {
   return (
@@ -22,9 +26,13 @@ function Router() {
       <Route path="/" component={DashboardPage} />
       <Route path="/campaigns" component={CampaignsPage} />
       <Route path="/campaigns/:id" component={CampaignDetailPage} />
+      <Route path="/templates" component={TemplatesPage} />
+      <Route path="/sequences" component={SequencesPage} />
       <Route path="/leads" component={LeadsPage} />
+      <Route path="/analytics" component={AnalyticsPage} />
       <Route path="/verification" component={VerificationPage} />
       <Route path="/extractor" component={ExtractorPage} />
+      <Route path="/suppression" component={SuppressionPage} />
       <Route path="/settings" component={SettingsPage} />
       <Route component={NotFound} />
     </Switch>

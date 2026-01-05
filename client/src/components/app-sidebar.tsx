@@ -7,6 +7,10 @@ import {
   Search,
   Settings,
   Mail,
+  FileText,
+  GitBranch,
+  BarChart3,
+  ShieldOff,
 } from "lucide-react";
 import {
   Sidebar,
@@ -33,9 +37,24 @@ const mainItems = [
     icon: Send,
   },
   {
+    title: "Sequences",
+    url: "/sequences",
+    icon: GitBranch,
+  },
+  {
+    title: "Templates",
+    url: "/templates",
+    icon: FileText,
+  },
+  {
     title: "Leads",
     url: "/leads",
     icon: Users,
+  },
+  {
+    title: "Analytics",
+    url: "/analytics",
+    icon: BarChart3,
   },
 ];
 
@@ -49,6 +68,11 @@ const toolItems = [
     title: "Lead Extractor",
     url: "/extractor",
     icon: Search,
+  },
+  {
+    title: "Suppression",
+    url: "/suppression",
+    icon: ShieldOff,
   },
 ];
 
