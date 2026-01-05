@@ -234,10 +234,16 @@ export default function SettingsPage() {
       return;
     }
 
+    const accountData = {
+      ...newAccount,
+      isVerified: true,
+      verifiedAt: new Date().toISOString(),
+    };
+
     if (editingAccount) {
-      updateMutation.mutate({ id: editingAccount.id, data: newAccount });
+      updateMutation.mutate({ id: editingAccount.id, data: accountData });
     } else {
-      createMutation.mutate(newAccount);
+      createMutation.mutate(accountData);
     }
   };
 
