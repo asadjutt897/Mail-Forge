@@ -274,7 +274,9 @@ export async function processCampaignQueue(campaignId: string): Promise<{
       };
     }
 
-    const result = await sendSingleEmail(emailCampaign, recipient, lead, smtpAccount);
+    const emailType = campaign.campaignType === "sequence" ? "sequence" : "campaign";
+    const sequenceStep = campaign.campaignType === "sequence" ? 1 : undefined;
+    const result = await sendSingleEmail(emailCampaign, recipient, lead, smtpAccount, emailType, sequenceStep);
 
     if (result.success) {
       await storage.updateCampaignRecipient(recipient.id, {

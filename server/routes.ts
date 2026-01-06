@@ -122,7 +122,8 @@ export async function registerRoutes(
   // Email send history logs
   app.get("/api/email-logs", async (req, res) => {
     try {
-      const limit = req.query.limit ? parseInt(req.query.limit as string) : 100;
+      let limit = req.query.limit ? parseInt(req.query.limit as string) : 100;
+      limit = Math.max(10, Math.min(500, limit || 100)); // Clamp between 10 and 500
       const logs = await storage.getEmailLogs(limit);
       res.json(logs);
     } catch (error) {

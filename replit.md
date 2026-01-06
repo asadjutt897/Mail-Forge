@@ -14,6 +14,7 @@ ColdReach is a comprehensive cold email outreach system built for Windows-style 
 - **Lead Extractor**: Extract leads from websites, CSV files, or LinkedIn
 - **Analytics**: View campaign performance with charts and export data to CSV
 - **Suppression**: Manage unsubscribes and blacklist (email/domain blocking)
+- **Email History**: View complete log of all sent emails with filtering by status, type, and search
 - **SMTP Settings**: Configure multiple SMTP accounts with warmup and rotation
 
 ## Project Architecture
@@ -53,6 +54,7 @@ client/
 │   │   ├── leads.tsx
 │   │   ├── verification.tsx
 │   │   ├── extractor.tsx
+│   │   ├── email-history.tsx
 │   │   └── settings.tsx
 │   ├── hooks/           # Custom hooks
 │   ├── lib/             # Utilities
@@ -70,6 +72,7 @@ shared/
 ### Dashboard
 - `GET /api/stats` - Get dashboard statistics
 - `GET /api/activities` - Get recent activity logs
+- `GET /api/email-logs` - Get email send history (supports limit query param)
 
 ### SMTP Accounts
 - `GET /api/smtp-accounts` - List all SMTP accounts
