@@ -74,11 +74,23 @@ echo ============================================
 echo    Building Application...
 echo ============================================
 echo.
-call npm run build
+call npx tsx script/build.ts
 if %errorlevel% neq 0 (
     echo ERROR: Failed to build application!
-    pause
-    exit /b 1
+    echo.
+    echo Trying alternative build method...
+    call npx vite build
+    if %errorlevel% neq 0 (
+        echo ERROR: Frontend build failed!
+        pause
+        exit /b 1
+    )
+    call npx esbuild server/index.ts --bundle --platform=node --format=cjs --outfile=dist/index.cjs --external:better-sqlite3 --external:@replit/* --external:@jridgewell/* --minify
+    if %errorlevel% neq 0 (
+        echo ERROR: Backend build failed!
+        pause
+        exit /b 1
+    )
 )
 echo.
 echo [OK] Application built successfully!
