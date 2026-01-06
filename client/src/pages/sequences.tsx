@@ -91,37 +91,25 @@ export default function SequencesPage() {
 
   const updateMutation = useMutation({
     mutationFn: async ({ id, data }: { id: string; data: { name: string; description: string; stopOnReply: boolean; stopOnClick: boolean; steps: SequenceStep[] } }) => {
-      // First update the sequence metadata
-      await apiRequest("PATCH", `/api/sequences/${id}`, {
+      // Map frontend field names to backend schema field names
+      const mappedSteps = data.steps.map(step => ({
+        subject: step.subject,
+        htmlContent: step.body,
+        delayDays: step.delayDays,
+        delayHours: step.delayHours,
+        delayMinutes: step.delayMinutes,
+        sendAtTime: step.sendAtTime,
+        useSpecificTime: step.useSpecificTime,
+      }));
+      
+      // Single atomic update request with both metadata and steps
+      return apiRequest("PATCH", `/api/sequences/${id}`, {
         name: data.name,
         description: data.description,
         stopOnReply: data.stopOnReply,
         stopOnClick: data.stopOnClick,
+        steps: mappedSteps,
       });
-      
-      // Delete all existing steps and recreate them
-      if (editingSequence?.steps) {
-        for (const step of editingSequence.steps) {
-          await apiRequest("DELETE", `/api/sequences/${id}/steps/${step.id}`);
-        }
-      }
-      
-      // Create new steps
-      for (let i = 0; i < data.steps.length; i++) {
-        const step = data.steps[i];
-        await apiRequest("POST", `/api/sequences/${id}/steps`, {
-          subject: step.subject,
-          htmlContent: step.body,
-          delayDays: step.delayDays,
-          delayHours: step.delayHours,
-          delayMinutes: step.delayMinutes,
-          sendAtTime: step.sendAtTime,
-          useSpecificTime: step.useSpecificTime,
-          stepOrder: i + 1,
-        });
-      }
-      
-      return { success: true };
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/sequences"] });

@@ -1368,12 +1368,58 @@ export async function registerRoutes(
 
   app.patch("/api/sequences/:id", async (req, res) => {
     try {
-      const sequence = await storage.updateEmailSequence(req.params.id, req.body);
-      if (!sequence) {
+      const { steps, ...sequenceData } = req.body;
+      
+      const existingSequence = await storage.getEmailSequence(req.params.id);
+      if (!existingSequence) {
         return res.status(404).json({ error: "Sequence not found" });
       }
-      res.json(sequence);
+      
+      // Update sequence metadata
+      const sequence = await storage.updateEmailSequence(req.params.id, sequenceData);
+      
+      // If steps are provided, update them atomically
+      if (steps && Array.isArray(steps)) {
+        // Get existing steps first
+        const existingSteps = await storage.getSequenceSteps(req.params.id);
+        
+        try {
+          // Delete all existing steps
+          for (const step of existingSteps) {
+            await storage.deleteSequenceStep(step.id);
+          }
+          
+          // Create new steps
+          for (let i = 0; i < steps.length; i++) {
+            await storage.createSequenceStep({
+              ...steps[i],
+              sequenceId: req.params.id,
+              stepOrder: i + 1,
+            });
+          }
+        } catch (stepError) {
+          // If step update fails, try to restore original steps
+          console.error("Failed to update steps, attempting restore:", stepError);
+          for (let i = 0; i < existingSteps.length; i++) {
+            try {
+              const { id: _id, ...stepData } = existingSteps[i];
+              await storage.createSequenceStep({
+                ...stepData,
+                sequenceId: req.params.id,
+              });
+            } catch (restoreError) {
+              console.error("Failed to restore step:", restoreError);
+            }
+          }
+          throw stepError;
+        }
+      }
+      
+      // Return updated sequence with steps
+      const updatedSteps = await storage.getSequenceSteps(req.params.id);
+      res.json({ ...sequence, steps: updatedSteps });
     } catch (error) {
+      console.error("Failed to update sequence:", error);
       res.status(500).json({ error: "Failed to update sequence" });
     }
   });
