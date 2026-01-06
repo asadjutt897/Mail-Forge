@@ -829,9 +829,74 @@ export async function registerRoutes(
     }
   });
 
+  // Check for duplicates before bulk import
+  app.post("/api/leads/check-duplicates", async (req, res) => {
+    try {
+      const { csvData } = req.body;
+      if (!csvData) {
+        return res.status(400).json({ error: "No CSV data provided" });
+      }
+
+      const parsed = parseCSV(csvData);
+      if (parsed.length === 0) {
+        return res.status(400).json({ error: "No valid data found in CSV" });
+      }
+
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      const duplicates: Array<{
+        csvRow: any;
+        existingLead: any;
+      }> = [];
+      const newLeads: any[] = [];
+      const invalidEmails: any[] = [];
+
+      // Deduplicate within the batch by email
+      const seenEmails = new Set<string>();
+      
+      for (const row of parsed) {
+        const email = row.email?.toLowerCase()?.trim();
+        
+        if (!email || !emailRegex.test(email)) {
+          invalidEmails.push(row);
+          continue;
+        }
+        
+        if (seenEmails.has(email)) {
+          continue; // Skip duplicates within CSV
+        }
+        seenEmails.add(email);
+        
+        const existing = await storage.getLeadByEmail(email);
+        if (existing) {
+          duplicates.push({
+            csvRow: row,
+            existingLead: existing,
+          });
+        } else {
+          newLeads.push(row);
+        }
+      }
+
+      res.json({
+        duplicates,
+        newLeads,
+        invalidEmails,
+        summary: {
+          total: parsed.length,
+          duplicateCount: duplicates.length,
+          newCount: newLeads.length,
+          invalidCount: invalidEmails.length,
+        }
+      });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to check duplicates" });
+    }
+  });
+
   app.post("/api/leads/bulk", async (req, res) => {
     try {
-      const { csvData, listId } = req.body;
+      const { csvData, listId, duplicateAction } = req.body;
+      // duplicateAction: "skip" | "add_new" | "update_existing"
       if (!csvData) {
         return res.status(400).json({ error: "No CSV data provided" });
       }
@@ -852,6 +917,7 @@ export async function registerRoutes(
 
       const newLeads = [];
       const existingLeadsAddedToList = [];
+      const updatedLeads = [];
       const skipped = { duplicateInDb: 0, invalidEmail: 0 };
       
       for (const row of uniqueParsed) {
@@ -865,14 +931,55 @@ export async function registerRoutes(
         // Check for duplicate in database
         const existing = await storage.getLeadByEmail(row.email);
         if (existing) {
-          skipped.duplicateInDb++;
-          // If lead exists and listId provided, add to list
-          if (listId) {
-            try {
-              await storage.addLeadToList(existing.id, listId);
-              existingLeadsAddedToList.push(existing);
-            } catch {
-              // Silently skip if already in list
+          if (duplicateAction === "add_new") {
+            // User chose to add as new entry (with suffix)
+            const newEmail = `${row.email.split('@')[0]}+${Date.now()}@${row.email.split('@')[1]}`;
+            const lead = await storage.createLead({
+              email: newEmail,
+              firstName: row.firstname || row.first_name || null,
+              lastName: row.lastname || row.last_name || null,
+              company: row.company || null,
+              title: row.title || null,
+              phone: row.phone || null,
+              tags: row.tags || null,
+              listId: null,
+              createdAt: new Date().toISOString(),
+              verificationStatus: "pending",
+            });
+            newLeads.push(lead);
+            if (listId) {
+              await storage.addLeadToList(lead.id, listId);
+            }
+          } else if (duplicateAction === "update_existing") {
+            // Update the existing lead with new data
+            const updated = await storage.updateLead(existing.id, {
+              firstName: row.firstname || row.first_name || existing.firstName,
+              lastName: row.lastname || row.last_name || existing.lastName,
+              company: row.company || existing.company,
+              title: row.title || existing.title,
+              phone: row.phone || existing.phone,
+              tags: row.tags || existing.tags,
+            });
+            updatedLeads.push(updated);
+            // Add to list if specified
+            if (listId) {
+              try {
+                await storage.addLeadToList(existing.id, listId);
+                existingLeadsAddedToList.push(existing);
+              } catch {
+                // Already in list
+              }
+            }
+          } else {
+            // Default: skip duplicates but add to list if specified
+            skipped.duplicateInDb++;
+            if (listId) {
+              try {
+                await storage.addLeadToList(existing.id, listId);
+                existingLeadsAddedToList.push(existing);
+              } catch {
+                // Silently skip if already in list
+              }
             }
           }
           continue;

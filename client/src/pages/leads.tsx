@@ -82,6 +82,15 @@ export default function LeadsPage() {
   const [companyFilter, setCompanyFilter] = useState<string>("all");
   const [isAddToListDialogOpen, setIsAddToListDialogOpen] = useState(false);
   const [addToListId, setAddToListId] = useState("");
+  const [isDuplicateDialogOpen, setIsDuplicateDialogOpen] = useState(false);
+  const [duplicateCheckResult, setDuplicateCheckResult] = useState<{
+    duplicates: Array<{ csvRow: any; existingLead: Lead }>;
+    newLeads: any[];
+    invalidEmails: any[];
+    summary: { total: number; duplicateCount: number; newCount: number; invalidCount: number };
+  } | null>(null);
+  const [pendingCsvData, setPendingCsvData] = useState("");
+  const [pendingListId, setPendingListId] = useState("");
 
   const { data: leads, isLoading } = useQuery<Lead[]>({
     queryKey: ["/api/leads"],
@@ -138,9 +147,31 @@ export default function LeadsPage() {
     },
   });
 
+  const checkDuplicatesMutation = useMutation({
+    mutationFn: async ({ csvData }: { csvData: string }) => {
+      return apiRequest("POST", "/api/leads/check-duplicates", { csvData });
+    },
+    onSuccess: (data: any) => {
+      if (data.summary.duplicateCount > 0) {
+        // Duplicates found - show dialog to let user choose action
+        setDuplicateCheckResult(data);
+        setPendingCsvData(csvText);
+        setPendingListId(csvListId);
+        setIsUploadDialogOpen(false);
+        setIsDuplicateDialogOpen(true);
+      } else {
+        // No duplicates - proceed with import directly
+        uploadMutation.mutate({ csvData: csvText, listId: csvListId, duplicateAction: "skip" });
+      }
+    },
+    onError: () => {
+      toast({ title: "Failed to check for duplicates", variant: "destructive" });
+    },
+  });
+
   const uploadMutation = useMutation({
-    mutationFn: async ({ csvData, listId }: { csvData: string; listId?: string }) => {
-      return apiRequest("POST", "/api/leads/bulk", { csvData, listId: listId || undefined });
+    mutationFn: async ({ csvData, listId, duplicateAction }: { csvData: string; listId?: string; duplicateAction?: string }) => {
+      return apiRequest("POST", "/api/leads/bulk", { csvData, listId: listId || undefined, duplicateAction });
     },
     onSuccess: (data: any) => {
       queryClient.invalidateQueries({ queryKey: ["/api/leads"] });
@@ -149,8 +180,12 @@ export default function LeadsPage() {
       queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
       queryClient.invalidateQueries({ queryKey: ["/api/activities"] });
       setIsUploadDialogOpen(false);
+      setIsDuplicateDialogOpen(false);
       setCsvText("");
       setCsvListId("");
+      setDuplicateCheckResult(null);
+      setPendingCsvData("");
+      setPendingListId("");
       toast({ title: `${data.count || 0} leads imported successfully` });
     },
     onError: () => {
@@ -310,7 +345,16 @@ export default function LeadsPage() {
       toast({ title: "Please enter CSV data", variant: "destructive" });
       return;
     }
-    uploadMutation.mutate({ csvData: csvText, listId: csvListId || undefined });
+    // First check for duplicates
+    checkDuplicatesMutation.mutate({ csvData: csvText });
+  };
+
+  const handleDuplicateAction = (action: "skip" | "add_new" | "update_existing") => {
+    uploadMutation.mutate({
+      csvData: pendingCsvData,
+      listId: pendingListId || undefined,
+      duplicateAction: action,
+    });
   };
 
   const handleCreateList = () => {
@@ -773,10 +817,10 @@ export default function LeadsPage() {
             </Button>
             <Button
               onClick={handleUploadLeads}
-              disabled={uploadMutation.isPending || !csvListId}
+              disabled={checkDuplicatesMutation.isPending || uploadMutation.isPending || !csvListId}
               data-testid="button-submit-csv"
             >
-              {uploadMutation.isPending ? "Importing..." : "Import Leads"}
+              {checkDuplicatesMutation.isPending ? "Checking..." : uploadMutation.isPending ? "Importing..." : "Import Leads"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -872,6 +916,104 @@ export default function LeadsPage() {
               data-testid="button-submit-add-to-list"
             >
               {addToListMutation.isPending ? "Adding..." : "Add to List"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={isDuplicateDialogOpen} onOpenChange={setIsDuplicateDialogOpen}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Duplicate Emails Found</DialogTitle>
+            <DialogDescription>
+              {duplicateCheckResult?.summary.duplicateCount} email(s) already exist in the system. Choose how to handle them.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <div className="p-4 bg-muted rounded-md">
+              <div className="grid grid-cols-3 gap-4 text-sm">
+                <div>
+                  <span className="font-medium">New leads:</span> {duplicateCheckResult?.summary.newCount || 0}
+                </div>
+                <div>
+                  <span className="font-medium">Duplicates:</span> {duplicateCheckResult?.summary.duplicateCount || 0}
+                </div>
+                <div>
+                  <span className="font-medium">Invalid emails:</span> {duplicateCheckResult?.summary.invalidCount || 0}
+                </div>
+              </div>
+            </div>
+            
+            {duplicateCheckResult?.duplicates && duplicateCheckResult.duplicates.length > 0 && (
+              <div className="max-h-48 overflow-y-auto border rounded-md">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Email</TableHead>
+                      <TableHead>Existing Name</TableHead>
+                      <TableHead>CSV Name</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {duplicateCheckResult.duplicates.slice(0, 10).map((dup, idx) => (
+                      <TableRow key={idx}>
+                        <TableCell className="font-mono text-xs">{dup.existingLead.email}</TableCell>
+                        <TableCell>
+                          {dup.existingLead.firstName} {dup.existingLead.lastName}
+                        </TableCell>
+                        <TableCell>
+                          {dup.csvRow.firstname || dup.csvRow.first_name || ""} {dup.csvRow.lastname || dup.csvRow.last_name || ""}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    {duplicateCheckResult.duplicates.length > 10 && (
+                      <TableRow>
+                        <TableCell colSpan={3} className="text-center text-muted-foreground">
+                          ...and {duplicateCheckResult.duplicates.length - 10} more
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+            )}
+
+            <p className="text-sm text-muted-foreground">
+              Choose an action for duplicate emails:
+            </p>
+          </div>
+          <DialogFooter className="flex-wrap gap-2">
+            <Button
+              variant="outline"
+              onClick={() => {
+                setIsDuplicateDialogOpen(false);
+                setDuplicateCheckResult(null);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => handleDuplicateAction("skip")}
+              disabled={uploadMutation.isPending}
+              data-testid="button-skip-duplicates"
+            >
+              Skip Duplicates
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => handleDuplicateAction("update_existing")}
+              disabled={uploadMutation.isPending}
+              data-testid="button-update-existing"
+            >
+              Update Existing
+            </Button>
+            <Button
+              onClick={() => handleDuplicateAction("add_new")}
+              disabled={uploadMutation.isPending}
+              data-testid="button-add-as-new"
+            >
+              {uploadMutation.isPending ? "Importing..." : "Add as New"}
             </Button>
           </DialogFooter>
         </DialogContent>
