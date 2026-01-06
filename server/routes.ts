@@ -827,6 +827,10 @@ export async function registerRoutes(
         if (lead) updated++;
       }
 
+      // Update the lead count on the list
+      const leadsInList = await storage.getLeadsByListId(listId);
+      await storage.updateLeadList(listId, { leadCount: leadsInList.length });
+
       await logActivity("lead", null, "Added leads to list", `${updated} leads added to ${list.name}`);
       res.json({ success: true, count: updated });
     } catch (error) {
