@@ -716,6 +716,21 @@ export async function registerRoutes(
     }
   });
 
+  // Remove lead from a specific list (keeps lead in database, just removes membership)
+  app.delete("/api/lead-lists/:listId/leads/:leadId", async (req, res) => {
+    try {
+      const { listId, leadId } = req.params;
+      const removed = await storage.removeLeadFromList(leadId, listId);
+      if (!removed) {
+        return res.status(404).json({ error: "Lead not found in this list" });
+      }
+      await logActivity("lead", leadId, "removed", `Removed lead from list ${listId}`);
+      res.json({ success: true });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to remove lead from list" });
+    }
+  });
+
   // Leads
   app.get("/api/leads", async (req, res) => {
     try {

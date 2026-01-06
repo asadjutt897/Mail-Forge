@@ -198,10 +198,28 @@ export default function LeadsPage() {
       queryClient.invalidateQueries({ queryKey: ["/api/leads"] });
       queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
       queryClient.invalidateQueries({ queryKey: ["/api/activities"] });
-      toast({ title: "Lead deleted" });
+      queryClient.invalidateQueries({ queryKey: ["/api/lead-memberships"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/lead-lists"] });
+      toast({ title: "Lead deleted permanently" });
     },
     onError: () => {
       toast({ title: "Failed to delete lead", variant: "destructive" });
+    },
+  });
+
+  const removeFromListMutation = useMutation({
+    mutationFn: async ({ leadId, listId }: { leadId: string; listId: string }) => {
+      return apiRequest("DELETE", `/api/lead-lists/${listId}/leads/${leadId}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/leads"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/lead-memberships"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/lead-lists"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/activities"] });
+      toast({ title: "Lead removed from list" });
+    },
+    onError: () => {
+      toast({ title: "Failed to remove lead from list", variant: "destructive" });
     },
   });
 
@@ -563,13 +581,22 @@ export default function LeadsPage() {
                             Verify Email
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
+                          {listFilter !== "all" && listFilter !== "unassigned" && leadLists?.some(l => l.id === listFilter) && (
+                            <DropdownMenuItem
+                              onClick={() => removeFromListMutation.mutate({ leadId: lead.id, listId: listFilter })}
+                              data-testid={`menu-remove-from-list-${lead.id}`}
+                            >
+                              <List className="h-4 w-4 mr-2" />
+                              Remove from this list
+                            </DropdownMenuItem>
+                          )}
                           <DropdownMenuItem
                             className="text-destructive"
                             onClick={() => deleteMutation.mutate(lead.id)}
                             data-testid={`menu-delete-${lead.id}`}
                           >
                             <Trash2 className="h-4 w-4 mr-2" />
-                            Delete
+                            Delete permanently
                           </DropdownMenuItem>
                         </DropdownMenuContent>
                       </DropdownMenu>
