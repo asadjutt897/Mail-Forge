@@ -453,3 +453,102 @@ export const dashboardStatsCache = pgTable("dashboard_stats_cache", {
 export const insertDashboardStatsCacheSchema = createInsertSchema(dashboardStatsCache).omit({ id: true });
 export type InsertDashboardStatsCache = z.infer<typeof insertDashboardStatsCacheSchema>;
 export type DashboardStatsCache = typeof dashboardStatsCache.$inferSelect;
+
+// SMTP Quota Tracking - persists daily/hourly send counts across restarts
+export const smtpQuotaTracking = pgTable("smtp_quota_tracking", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  smtpAccountId: varchar("smtp_account_id").notNull(),
+  dateKey: text("date_key").notNull(), // YYYY-MM-DD format
+  hourKey: text("hour_key"), // YYYY-MM-DD-HH format for hourly tracking
+  dailyCount: integer("daily_count").default(0),
+  hourlyCount: integer("hourly_count").default(0),
+  lastSentAt: text("last_sent_at"),
+  createdAt: text("created_at").notNull(),
+});
+
+export const insertSmtpQuotaTrackingSchema = createInsertSchema(smtpQuotaTracking).omit({ id: true });
+export type InsertSmtpQuotaTracking = z.infer<typeof insertSmtpQuotaTrackingSchema>;
+export type SmtpQuotaTracking = typeof smtpQuotaTracking.$inferSelect;
+
+// Warmup Day Tracking - tracks actual sending days for warmup progression
+export const warmupDayTracking = pgTable("warmup_day_tracking", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  smtpAccountId: varchar("smtp_account_id").notNull(),
+  warmupStage: integer("warmup_stage").notNull(),
+  dayNumber: integer("day_number").notNull(), // which day in the stage (1, 2, 3...)
+  dateKey: text("date_key").notNull(), // YYYY-MM-DD when emails were actually sent
+  emailsSent: integer("emails_sent").default(0),
+  createdAt: text("created_at").notNull(),
+});
+
+export const insertWarmupDayTrackingSchema = createInsertSchema(warmupDayTracking).omit({ id: true });
+export type InsertWarmupDayTracking = z.infer<typeof insertWarmupDayTrackingSchema>;
+export type WarmupDayTracking = typeof warmupDayTracking.$inferSelect;
+
+// Shared Zod validation schemas for frontend/backend consistency
+export const leadFormSchema = z.object({
+  email: z.string().email("Invalid email format"),
+  firstName: z.string().optional().nullable(),
+  lastName: z.string().optional().nullable(),
+  company: z.string().optional().nullable(),
+  title: z.string().optional().nullable(),
+  phone: z.string().optional().nullable(),
+  tags: z.string().optional().nullable(),
+});
+
+export const smtpAccountFormSchema = z.object({
+  label: z.string().min(1, "Label is required"),
+  host: z.string().min(1, "SMTP host is required"),
+  port: z.coerce.number().min(1).max(65535),
+  username: z.string().min(1, "Username is required"),
+  password: z.string().min(1, "Password is required"),
+  encryption: z.enum(["none", "ssl", "tls"]).default("tls"),
+  fromName: z.string().min(1, "From name is required"),
+  fromEmail: z.string().email("Invalid from email"),
+  replyTo: z.string().email("Invalid reply-to email").optional().nullable().or(z.literal("")),
+  dailyLimit: z.coerce.number().min(1).default(500),
+  hourlyLimit: z.coerce.number().min(1).default(50),
+  throttleDelay: z.coerce.number().min(0).default(10),
+});
+
+export const campaignFormSchema = z.object({
+  name: z.string().min(1, "Campaign name is required"),
+  subject: z.string().optional().nullable(),
+  htmlContent: z.string().optional().nullable(),
+  textContent: z.string().optional().nullable(),
+  smtpAccountIds: z.array(z.string()).min(1, "At least one SMTP account required"),
+  listIds: z.array(z.string()).min(1, "At least one lead list required"),
+  templateId: z.string().optional().nullable(),
+  sequenceId: z.string().optional().nullable(),
+  campaignType: z.enum(["template", "sequence"]).default("template"),
+});
+
+export const templateFormSchema = z.object({
+  name: z.string().min(1, "Template name is required"),
+  subject: z.string().min(1, "Subject is required"),
+  htmlContent: z.string().optional().nullable(),
+  textContent: z.string().optional().nullable(),
+  category: z.string().default("general"),
+});
+
+export const sequenceFormSchema = z.object({
+  name: z.string().min(1, "Sequence name is required"),
+  description: z.string().optional().nullable(),
+});
+
+export const sequenceStepFormSchema = z.object({
+  stepOrder: z.coerce.number().min(1),
+  subject: z.string().min(1, "Subject is required"),
+  htmlContent: z.string().optional().nullable(),
+  textContent: z.string().optional().nullable(),
+  delayDays: z.coerce.number().min(0).default(1),
+  delayHours: z.coerce.number().min(0).max(23).default(0),
+  delayMinutes: z.coerce.number().min(0).max(59).default(0),
+  stopOnReply: z.boolean().default(true),
+  stopOnClick: z.boolean().default(false),
+});
+
+export const leadListFormSchema = z.object({
+  name: z.string().min(1, "List name is required"),
+  description: z.string().optional().nullable(),
+});

@@ -12,8 +12,21 @@ interface SendResult {
 
 class SmtpRotator {
   private currentIndex = 0;
+  private initialized = false;
 
-  async getNextAccount(allowedAccountIds?: string[] | null): Promise<SmtpAccount | null> {
+  // Initialize rotation state from database on first use
+  private async initialize(campaignId: string | null = null): Promise<void> {
+    if (this.initialized) return;
+    const state = await storage.getRotationState(campaignId);
+    if (state) {
+      this.currentIndex = state.currentSmtpIndex || 0;
+    }
+    this.initialized = true;
+  }
+
+  async getNextAccount(allowedAccountIds?: string[] | null, campaignId?: string | null): Promise<SmtpAccount | null> {
+    await this.initialize(campaignId || null);
+    
     let accounts = await storage.getActiveSmtpAccountsForRotation();
     
     if (allowedAccountIds && allowedAccountIds.length > 0) {
@@ -25,11 +38,15 @@ class SmtpRotator {
     const account = accounts[this.currentIndex % accounts.length];
     this.currentIndex++;
 
-    if (!this.canSendWithAccount(account)) {
+    // Persist rotation state to database
+    await storage.updateRotationState(campaignId || null, this.currentIndex);
+
+    if (!(await this.canSendWithAccount(account))) {
       for (let i = 0; i < accounts.length; i++) {
         const nextAccount = accounts[(this.currentIndex + i) % accounts.length];
-        if (this.canSendWithAccount(nextAccount)) {
+        if (await this.canSendWithAccount(nextAccount)) {
           this.currentIndex = (this.currentIndex + i) % accounts.length;
+          await storage.updateRotationState(campaignId || null, this.currentIndex);
           return nextAccount;
         }
       }
@@ -39,52 +56,54 @@ class SmtpRotator {
     return account;
   }
 
-  private canSendWithAccount(account: SmtpAccount): boolean {
-    const today = new Date().toISOString().split("T")[0];
-    const isNewDay = account.lastSendDate !== today;
-    const currentCount = isNewDay ? 0 : (account.currentDayCount || 0);
+  // Now uses persisted quota tracking instead of in-memory counts
+  private async canSendWithAccount(account: SmtpAccount): Promise<boolean> {
+    // Get persisted daily count from database
+    const currentCount = await storage.getDailyEmailCount(account.id);
+    const hourlyCount = await storage.getHourlyEmailCount(account.id);
 
     const dailyLimit = account.warmupEnabled
       ? getWarmupLimit(account.warmupStage || 0)
       : (account.dailyLimit || 500);
+    
+    const hourlyLimit = account.hourlyLimit || 50;
 
-    return currentCount < dailyLimit;
+    return currentCount < dailyLimit && hourlyCount < hourlyLimit;
   }
 
   async updateAccountSendCount(accountId: string): Promise<void> {
     const account = await storage.getSmtpAccount(accountId);
     if (!account) return;
 
-    const today = new Date().toISOString().split("T")[0];
-    const isNewDay = account.lastSendDate !== today;
-    const newCount = isNewDay ? 1 : (account.currentDayCount || 0) + 1;
+    // Increment persisted quota (handles daily/hourly resets automatically)
+    await storage.incrementSmtpQuota(accountId);
 
+    // Also update legacy fields for backward compatibility
+    const today = new Date().toISOString().split("T")[0];
+    const dailyCount = await storage.getDailyEmailCount(accountId);
     await storage.updateSmtpAccount(accountId, {
-      currentDayCount: newCount,
+      currentDayCount: dailyCount,
       lastSendDate: today,
     });
 
     if (account.warmupEnabled) {
-      await this.checkWarmupProgress(account, newCount);
+      await this.checkWarmupProgress(account);
     }
   }
 
-  private async checkWarmupProgress(account: SmtpAccount, todayCount: number): Promise<void> {
+  // Updated to use actual sending days instead of calendar days
+  private async checkWarmupProgress(account: SmtpAccount): Promise<void> {
     const currentStage = account.warmupStage || 0;
     const schedule = WARMUP_SCHEDULES.find((s) => s.stage === currentStage);
     if (!schedule || schedule.daysInStage < 0) return;
 
-    const warmupStarted = account.warmupStartedAt ? new Date(account.warmupStartedAt) : new Date();
-    const daysSinceStart = Math.floor((Date.now() - warmupStarted.getTime()) / (1000 * 60 * 60 * 24));
+    // Track this sending day
+    await storage.recordWarmupDay(account.id, currentStage, 1);
 
-    let daysInCurrentStage = 0;
-    for (let i = 1; i < currentStage; i++) {
-      const prevSchedule = WARMUP_SCHEDULES.find((s) => s.stage === i);
-      if (prevSchedule) daysInCurrentStage += prevSchedule.daysInStage;
-    }
-    const daysInThisStage = daysSinceStart - daysInCurrentStage;
+    // Check actual sending days completed (not calendar days)
+    const actualDaysCompleted = await storage.getActualWarmupDaysCompleted(account.id, currentStage);
 
-    if (daysInThisStage >= schedule.daysInStage && currentStage < 6) {
+    if (actualDaysCompleted >= schedule.daysInStage && currentStage < 6) {
       await storage.updateSmtpAccount(account.id, {
         warmupStage: currentStage + 1,
       });
@@ -544,6 +563,72 @@ export async function queueCampaignEmails(campaignId: string): Promise<number> {
   }
 
   return queueItems.length;
+}
+
+// Process emails that are pending retry with exponential backoff
+export async function processRetryQueue(): Promise<{
+  retried: number;
+  failed: number;
+}> {
+  const retryableItems = await storage.getRetryableQueueItems();
+  
+  let retried = 0;
+  let failed = 0;
+  
+  for (const item of retryableItems) {
+    const campaign = await storage.getCampaign(item.campaignId);
+    if (!campaign) {
+      await storage.markQueueItemForRetry(item.id, "Campaign not found");
+      failed++;
+      continue;
+    }
+    
+    const recipient = await storage.getCampaignRecipient(item.recipientId);
+    if (!recipient) {
+      await storage.markQueueItemForRetry(item.id, "Recipient not found");
+      failed++;
+      continue;
+    }
+    
+    const lead = await storage.getLead(recipient.leadId);
+    if (!lead) {
+      await storage.markQueueItemForRetry(item.id, "Lead not found");
+      failed++;
+      continue;
+    }
+    
+    const smtpAccount = await rotator.getNextAccount(campaign.smtpAccountIds, campaign.id);
+    if (!smtpAccount) {
+      // No SMTP account available - don't count as failed attempt
+      continue;
+    }
+    
+    const result = await sendSingleEmail(campaign, recipient, lead, smtpAccount, "campaign");
+    
+    if (result.success) {
+      // Mark queue item as sent
+      await storage.updateEmailQueueItem(item.id, {
+        status: "sent",
+        processedAt: new Date().toISOString(),
+      });
+      
+      await storage.updateCampaignRecipient(recipient.id, {
+        status: "sent",
+        sendAttemptedAt: new Date().toISOString(),
+      });
+      
+      retried++;
+    } else {
+      // Mark for retry with exponential backoff
+      await storage.markQueueItemForRetry(item.id, result.error || "Send failed");
+      failed++;
+    }
+    
+    // Throttle between retries
+    await new Promise(resolve => setTimeout(resolve, 2000));
+  }
+  
+  return { retried, failed };
 }
 
 export { rotator as smtpRotator };

@@ -44,6 +44,14 @@ import {
   type InsertScheduledCampaign,
   type EmailLog,
   type InsertEmailLog,
+  type SmtpQuotaTracking,
+  type InsertSmtpQuotaTracking,
+  type SmtpRotationState,
+  type InsertSmtpRotationState,
+  type DashboardStatsCache,
+  type InsertDashboardStatsCache,
+  type WarmupDayTracking,
+  type InsertWarmupDayTracking,
   users,
   smtpAccounts,
   campaigns,
@@ -66,6 +74,10 @@ import {
   abTestVariants,
   scheduledCampaigns,
   emailLogs,
+  smtpQuotaTracking,
+  smtpRotationState,
+  dashboardStatsCache,
+  warmupDayTracking,
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, desc, sql, and, asc, or, like, gte, lte } from "drizzle-orm";
@@ -814,6 +826,242 @@ export class DatabaseStorage implements IStorage {
   async createEmailLog(log: InsertEmailLog): Promise<EmailLog> {
     const [created] = await db.insert(emailLogs).values(log).returning();
     return created;
+  }
+  
+  // SMTP Quota Tracking
+  async getSmtpQuotaForDate(smtpAccountId: string, dateKey: string): Promise<SmtpQuotaTracking | undefined> {
+    const [quota] = await db.select().from(smtpQuotaTracking)
+      .where(and(
+        eq(smtpQuotaTracking.smtpAccountId, smtpAccountId),
+        eq(smtpQuotaTracking.dateKey, dateKey)
+      ));
+    return quota || undefined;
+  }
+  
+  async incrementSmtpQuota(smtpAccountId: string): Promise<void> {
+    const now = new Date();
+    const dateKey = now.toISOString().split('T')[0]; // YYYY-MM-DD (UTC-based for consistency)
+    const hourKey = `${dateKey}-${now.getUTCHours().toString().padStart(2, '0')}`; // YYYY-MM-DD-HH
+    
+    // Use upsert pattern: try to find and update, or insert if not exists
+    const [existing] = await db.select().from(smtpQuotaTracking)
+      .where(and(
+        eq(smtpQuotaTracking.smtpAccountId, smtpAccountId),
+        eq(smtpQuotaTracking.dateKey, dateKey)
+      ))
+      .limit(1);
+    
+    if (existing) {
+      // Check if we need to reset hourly count (new hour)
+      if (existing.hourKey !== hourKey) {
+        await db.update(smtpQuotaTracking)
+          .set({ 
+            dailyCount: sql`${smtpQuotaTracking.dailyCount} + 1`,
+            hourlyCount: 1,
+            hourKey,
+            lastSentAt: now.toISOString()
+          })
+          .where(eq(smtpQuotaTracking.id, existing.id));
+      } else {
+        await db.update(smtpQuotaTracking)
+          .set({ 
+            dailyCount: sql`${smtpQuotaTracking.dailyCount} + 1`,
+            hourlyCount: sql`${smtpQuotaTracking.hourlyCount} + 1`,
+            lastSentAt: now.toISOString()
+          })
+          .where(eq(smtpQuotaTracking.id, existing.id));
+      }
+    } else {
+      // Insert new record for today
+      try {
+        await db.insert(smtpQuotaTracking).values({
+          smtpAccountId,
+          dateKey,
+          hourKey,
+          dailyCount: 1,
+          hourlyCount: 1,
+          lastSentAt: now.toISOString(),
+          createdAt: now.toISOString(),
+        });
+      } catch {
+        // Race condition: another process inserted first, update instead
+        await db.update(smtpQuotaTracking)
+          .set({ 
+            dailyCount: sql`${smtpQuotaTracking.dailyCount} + 1`,
+            hourlyCount: sql`${smtpQuotaTracking.hourlyCount} + 1`,
+            lastSentAt: now.toISOString()
+          })
+          .where(and(
+            eq(smtpQuotaTracking.smtpAccountId, smtpAccountId),
+            eq(smtpQuotaTracking.dateKey, dateKey)
+          ));
+      }
+    }
+  }
+  
+  async getDailyEmailCount(smtpAccountId: string): Promise<number> {
+    const dateKey = new Date().toISOString().split('T')[0];
+    const quota = await this.getSmtpQuotaForDate(smtpAccountId, dateKey);
+    return quota?.dailyCount || 0;
+  }
+  
+  async getHourlyEmailCount(smtpAccountId: string): Promise<number> {
+    const now = new Date();
+    const dateKey = now.toISOString().split('T')[0];
+    const hourKey = `${dateKey}-${now.getUTCHours().toString().padStart(2, '0')}`;
+    const quota = await this.getSmtpQuotaForDate(smtpAccountId, dateKey);
+    if (quota?.hourKey === hourKey) {
+      return quota.hourlyCount || 0;
+    }
+    return 0; // Different hour, count is 0
+  }
+  
+  // SMTP Rotation State
+  async getRotationState(campaignId: string | null): Promise<SmtpRotationState | undefined> {
+    if (campaignId) {
+      const [state] = await db.select().from(smtpRotationState)
+        .where(eq(smtpRotationState.campaignId, campaignId));
+      return state || undefined;
+    } else {
+      const [state] = await db.select().from(smtpRotationState)
+        .where(sql`${smtpRotationState.campaignId} IS NULL`);
+      return state || undefined;
+    }
+  }
+  
+  async updateRotationState(campaignId: string | null, currentIndex: number): Promise<void> {
+    const now = new Date().toISOString();
+    const existing = await this.getRotationState(campaignId);
+    if (existing) {
+      await db.update(smtpRotationState)
+        .set({ currentSmtpIndex: currentIndex, lastRotatedAt: now, updatedAt: now })
+        .where(eq(smtpRotationState.id, existing.id));
+    } else {
+      await db.insert(smtpRotationState).values({
+        campaignId,
+        currentSmtpIndex: currentIndex,
+        lastRotatedAt: now,
+        updatedAt: now,
+      });
+    }
+  }
+  
+  // Dashboard Stats Cache
+  async getCachedDashboardStats(): Promise<DashboardStatsCache | undefined> {
+    const now = new Date().toISOString();
+    const [cache] = await db.select().from(dashboardStatsCache)
+      .where(gte(dashboardStatsCache.expiresAt, now))
+      .limit(1);
+    return cache || undefined;
+  }
+  
+  async setCachedDashboardStats(stats: Omit<InsertDashboardStatsCache, 'cachedAt' | 'expiresAt'>, ttlMinutes: number = 5): Promise<void> {
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + ttlMinutes * 60 * 1000);
+    
+    // Clear old cache entries
+    await db.delete(dashboardStatsCache);
+    
+    await db.insert(dashboardStatsCache).values({
+      ...stats,
+      cachedAt: now.toISOString(),
+      expiresAt: expiresAt.toISOString(),
+    });
+  }
+  
+  // Warmup Day Tracking
+  async getWarmupDaysInStage(smtpAccountId: string, warmupStage: number): Promise<WarmupDayTracking[]> {
+    return db.select().from(warmupDayTracking)
+      .where(and(
+        eq(warmupDayTracking.smtpAccountId, smtpAccountId),
+        eq(warmupDayTracking.warmupStage, warmupStage)
+      ))
+      .orderBy(asc(warmupDayTracking.dayNumber));
+  }
+  
+  async recordWarmupDay(smtpAccountId: string, warmupStage: number, emailsSent: number): Promise<void> {
+    const dateKey = new Date().toISOString().split('T')[0];
+    
+    // Check if we already recorded today
+    const [existing] = await db.select().from(warmupDayTracking)
+      .where(and(
+        eq(warmupDayTracking.smtpAccountId, smtpAccountId),
+        eq(warmupDayTracking.warmupStage, warmupStage),
+        eq(warmupDayTracking.dateKey, dateKey)
+      ));
+    
+    if (existing) {
+      // Update email count for today
+      await db.update(warmupDayTracking)
+        .set({ emailsSent: sql`${warmupDayTracking.emailsSent} + ${emailsSent}` })
+        .where(eq(warmupDayTracking.id, existing.id));
+    } else {
+      // Get the next day number for this stage
+      const daysInStage = await this.getWarmupDaysInStage(smtpAccountId, warmupStage);
+      const nextDayNumber = daysInStage.length + 1;
+      
+      await db.insert(warmupDayTracking).values({
+        smtpAccountId,
+        warmupStage,
+        dayNumber: nextDayNumber,
+        dateKey,
+        emailsSent,
+        createdAt: new Date().toISOString(),
+      });
+    }
+  }
+  
+  async getActualWarmupDaysCompleted(smtpAccountId: string, warmupStage: number): Promise<number> {
+    const days = await this.getWarmupDaysInStage(smtpAccountId, warmupStage);
+    // Only count days where emails were actually sent
+    return days.filter(d => (d.emailsSent || 0) > 0).length;
+  }
+  
+  // Email Queue retry methods
+  async getRetryableQueueItems(): Promise<EmailQueue[]> {
+    const now = new Date().toISOString();
+    return db.select().from(emailQueue)
+      .where(and(
+        eq(emailQueue.status, "retry_pending"),
+        or(
+          sql`${emailQueue.nextRetryAt} IS NULL`,
+          lte(emailQueue.nextRetryAt, now)
+        )
+      ))
+      .orderBy(asc(emailQueue.priority));
+  }
+  
+  async markQueueItemForRetry(id: string, errorMessage: string): Promise<void> {
+    const [item] = await db.select().from(emailQueue).where(eq(emailQueue.id, id));
+    if (!item) return;
+    
+    const attempts = (item.attempts || 0) + 1;
+    const maxAttempts = item.maxAttempts || 3;
+    
+    if (attempts >= maxAttempts) {
+      // Max retries reached, mark as failed
+      await db.update(emailQueue)
+        .set({ 
+          status: "failed", 
+          attempts, 
+          errorMessage,
+          processedAt: new Date().toISOString()
+        })
+        .where(eq(emailQueue.id, id));
+    } else {
+      // Calculate exponential backoff: 1min, 4min, 16min, 64min...
+      const backoffMinutes = Math.pow(4, attempts - 1);
+      const nextRetryAt = new Date(Date.now() + backoffMinutes * 60 * 1000).toISOString();
+      
+      await db.update(emailQueue)
+        .set({ 
+          status: "retry_pending", 
+          attempts, 
+          errorMessage,
+          nextRetryAt
+        })
+        .where(eq(emailQueue.id, id));
+    }
   }
 }
 

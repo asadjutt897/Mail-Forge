@@ -102,7 +102,37 @@ export async function registerRoutes(
   // Dashboard stats
   app.get("/api/stats", async (req, res) => {
     try {
+      // Check for cached stats first (5 minute TTL)
+      const cached = await storage.getCachedDashboardStats();
+      if (cached) {
+        res.json({
+          totalLeads: cached.totalLeads || 0,
+          totalCampaigns: cached.totalCampaigns || 0,
+          emailsSent: cached.emailsSent || 0,
+          openRate: (cached.openRate || 0) / 100, // Convert back from percentage * 100
+          clickRate: (cached.clickRate || 0) / 100,
+          bounceRate: (cached.bounceRate || 0) / 100,
+          verifiedEmails: cached.verifiedEmails || 0,
+          invalidEmails: cached.invalidEmails || 0,
+        });
+        return;
+      }
+      
+      // Compute fresh stats
       const stats = await storage.getDashboardStats();
+      
+      // Cache the stats for 5 minutes
+      await storage.setCachedDashboardStats({
+        totalLeads: stats.totalLeads,
+        totalCampaigns: stats.totalCampaigns,
+        emailsSent: stats.emailsSent,
+        openRate: Math.round(stats.openRate * 100), // Store as percentage * 100
+        clickRate: Math.round(stats.clickRate * 100),
+        bounceRate: Math.round(stats.bounceRate * 100),
+        verifiedEmails: stats.verifiedEmails,
+        invalidEmails: stats.invalidEmails,
+      }, 5);
+      
       res.json(stats);
     } catch (error) {
       res.status(500).json({ error: "Failed to get stats" });
