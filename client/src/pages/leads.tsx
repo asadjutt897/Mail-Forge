@@ -53,7 +53,7 @@ import {
   FolderPlus,
   List,
 } from "lucide-react";
-import type { Lead, LeadList } from "@shared/schema";
+import type { Lead, LeadList, LeadListMembership } from "@shared/schema";
 import { Badge } from "@/components/ui/badge";
 
 export default function LeadsPage() {
@@ -90,6 +90,34 @@ export default function LeadsPage() {
   const { data: leadLists } = useQuery<LeadList[]>({
     queryKey: ["/api/lead-lists"],
   });
+
+  const { data: leadMemberships } = useQuery<LeadListMembership[]>({
+    queryKey: ["/api/lead-memberships"],
+    queryFn: async () => {
+      const response = await fetch("/api/lead-memberships");
+      if (!response.ok) return [];
+      return response.json();
+    },
+  });
+
+  // Create a map of leadId -> list of listIds
+  const leadToListsMap = new Map<string, string[]>();
+  leadMemberships?.forEach((m) => {
+    if (!leadToListsMap.has(m.leadId)) {
+      leadToListsMap.set(m.leadId, []);
+    }
+    leadToListsMap.get(m.leadId)!.push(m.listId);
+  });
+
+  const getLeadLists = (leadId: string): LeadList[] => {
+    const listIds = leadToListsMap.get(leadId) || [];
+    return listIds.map(id => leadLists?.find(l => l.id === id)).filter(Boolean) as LeadList[];
+  };
+
+  const isLeadInList = (leadId: string, listId: string): boolean => {
+    const listIds = leadToListsMap.get(leadId) || [];
+    return listIds.includes(listId);
+  };
 
   const createMutation = useMutation({
     mutationFn: async (data: typeof newLead) => {
@@ -198,6 +226,7 @@ export default function LeadsPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/leads"] });
       queryClient.invalidateQueries({ queryKey: ["/api/lead-lists"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/lead-memberships"] });
       setSelectedLeads([]);
       setIsAddToListDialogOpen(false);
       setAddToListId("");
@@ -223,7 +252,10 @@ export default function LeadsPage() {
       lead.lastName?.toLowerCase().includes(searchQuery.toLowerCase()) ||
       lead.company?.toLowerCase().includes(searchQuery.toLowerCase());
     const matchesStatus = statusFilter === "all" || lead.verificationStatus === statusFilter;
-    const matchesList = listFilter === "all" || lead.listId === listFilter || (listFilter === "unassigned" && !lead.listId);
+    const leadListIds = leadToListsMap.get(lead.id) || [];
+    const matchesList = listFilter === "all" || 
+      leadListIds.includes(listFilter) || 
+      (listFilter === "unassigned" && leadListIds.length === 0);
     const matchesCompany = companyFilter === "all" || lead.company === companyFilter;
     return matchesSearch && matchesStatus && matchesList && matchesCompany;
   });
@@ -486,13 +518,21 @@ export default function LeadsPage() {
                     </TableCell>
                     <TableCell>{lead.company || "-"}</TableCell>
                     <TableCell>
-                      {lead.listId ? (
-                        <Badge variant="secondary" className="text-xs">
-                          {getListName(lead.listId) || "Unknown"}
-                        </Badge>
-                      ) : (
-                        <span className="text-muted-foreground text-xs">-</span>
-                      )}
+                      {(() => {
+                        const lists = getLeadLists(lead.id);
+                        if (lists.length === 0) {
+                          return <span className="text-muted-foreground text-xs">-</span>;
+                        }
+                        return (
+                          <div className="flex flex-wrap gap-1">
+                            {lists.map((list) => (
+                              <Badge key={list.id} variant="secondary" className="text-xs">
+                                {list.name}
+                              </Badge>
+                            ))}
+                          </div>
+                        );
+                      })()}
                     </TableCell>
                     <TableCell>
                       <StatusBadge status={lead.verificationStatus || "pending"} testId={`badge-status-${lead.id}`} />

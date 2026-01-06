@@ -640,6 +640,16 @@ export async function registerRoutes(
     }
   });
 
+  // Get all lead-list memberships
+  app.get("/api/lead-memberships", async (req, res) => {
+    try {
+      const memberships = await storage.getAllLeadMemberships();
+      res.json(memberships);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get lead memberships" });
+    }
+  });
+
   app.get("/api/lead-lists/:id", async (req, res) => {
     try {
       const list = await storage.getLeadList(req.params.id);
@@ -821,20 +831,61 @@ export async function registerRoutes(
         return res.status(404).json({ error: "List not found" });
       }
 
-      let updated = 0;
+      let added = 0;
       for (const leadId of leadIds) {
-        const lead = await storage.updateLead(leadId, { listId });
-        if (lead) updated++;
+        // Check if already in list to avoid duplicates
+        const alreadyInList = await storage.isLeadInList(leadId, listId);
+        if (!alreadyInList) {
+          await storage.addLeadToList(leadId, listId);
+          added++;
+        }
       }
 
       // Update the lead count on the list
-      const leadsInList = await storage.getLeadsByListId(listId);
-      await storage.updateLeadList(listId, { leadCount: leadsInList.length });
+      const memberships = await storage.getLeadMembershipsByListId(listId);
+      await storage.updateLeadList(listId, { leadCount: memberships.length });
 
-      await logActivity("lead", null, "Added leads to list", `${updated} leads added to ${list.name}`);
-      res.json({ success: true, count: updated });
+      await logActivity("lead", null, "Added leads to list", `${added} leads added to ${list.name}`);
+      res.json({ success: true, count: added });
     } catch (error) {
       res.status(500).json({ error: "Failed to add leads to list" });
+    }
+  });
+
+  // Remove lead from list
+  app.post("/api/leads/remove-from-list", async (req, res) => {
+    try {
+      const { leadIds, listId } = req.body;
+      if (!leadIds || !Array.isArray(leadIds) || leadIds.length === 0) {
+        return res.status(400).json({ error: "Lead IDs are required" });
+      }
+      if (!listId) {
+        return res.status(400).json({ error: "List ID is required" });
+      }
+
+      for (const leadId of leadIds) {
+        await storage.removeLeadFromList(leadId, listId);
+      }
+
+      // Update the lead count on the list
+      const memberships = await storage.getLeadMembershipsByListId(listId);
+      await storage.updateLeadList(listId, { leadCount: memberships.length });
+
+      res.json({ success: true });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to remove leads from list" });
+    }
+  });
+
+  // Get lists for a specific lead
+  app.get("/api/leads/:id/lists", async (req, res) => {
+    try {
+      const memberships = await storage.getListsForLead(req.params.id);
+      const listIds = memberships.map(m => m.listId);
+      const lists = await Promise.all(listIds.map(id => storage.getLeadList(id)));
+      res.json(lists.filter(Boolean));
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get lead lists" });
     }
   });
 

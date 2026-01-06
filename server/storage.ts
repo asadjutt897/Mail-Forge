@@ -9,6 +9,8 @@ import {
   type InsertLead,
   type LeadList,
   type InsertLeadList,
+  type LeadListMembership,
+  type InsertLeadListMembership,
   type CampaignRecipient,
   type InsertCampaignRecipient,
   type VerificationJob,
@@ -47,6 +49,7 @@ import {
   campaigns,
   leads,
   leadLists,
+  leadListMemberships,
   campaignRecipients,
   verificationJobs,
   verificationResults,
@@ -90,6 +93,14 @@ export interface IStorage {
   updateLeadList(id: string, list: Partial<InsertLeadList>): Promise<LeadList | undefined>;
   deleteLeadList(id: string): Promise<boolean>;
   getLeadsByListId(listId: string): Promise<Lead[]>;
+  
+  // Lead List Membership methods (many-to-many)
+  addLeadToList(leadId: string, listId: string): Promise<LeadListMembership>;
+  removeLeadFromList(leadId: string, listId: string): Promise<boolean>;
+  getListsForLead(leadId: string): Promise<LeadListMembership[]>;
+  getLeadMembershipsByListId(listId: string): Promise<LeadListMembership[]>;
+  isLeadInList(leadId: string, listId: string): Promise<boolean>;
+  getAllLeadMemberships(): Promise<LeadListMembership[]>;
 
   getLeads(): Promise<Lead[]>;
   getLead(id: string): Promise<Lead | undefined>;
@@ -274,7 +285,50 @@ export class DatabaseStorage implements IStorage {
   }
 
   async getLeadsByListId(listId: string): Promise<Lead[]> {
-    return db.select().from(leads).where(eq(leads.listId, listId)).orderBy(desc(leads.createdAt));
+    // Get leads using the junction table
+    const memberships = await db.select().from(leadListMemberships).where(eq(leadListMemberships.listId, listId));
+    if (memberships.length === 0) return [];
+    
+    const leadIds = memberships.map(m => m.leadId);
+    const result = await db.select().from(leads).where(
+      or(...leadIds.map(id => eq(leads.id, id)))
+    ).orderBy(desc(leads.createdAt));
+    return result;
+  }
+
+  async addLeadToList(leadId: string, listId: string): Promise<LeadListMembership> {
+    const [membership] = await db.insert(leadListMemberships).values({
+      leadId,
+      listId,
+      addedAt: new Date().toISOString(),
+    }).returning();
+    return membership;
+  }
+
+  async removeLeadFromList(leadId: string, listId: string): Promise<boolean> {
+    const result = await db.delete(leadListMemberships).where(
+      and(eq(leadListMemberships.leadId, leadId), eq(leadListMemberships.listId, listId))
+    );
+    return true;
+  }
+
+  async getListsForLead(leadId: string): Promise<LeadListMembership[]> {
+    return db.select().from(leadListMemberships).where(eq(leadListMemberships.leadId, leadId));
+  }
+
+  async getLeadMembershipsByListId(listId: string): Promise<LeadListMembership[]> {
+    return db.select().from(leadListMemberships).where(eq(leadListMemberships.listId, listId));
+  }
+
+  async isLeadInList(leadId: string, listId: string): Promise<boolean> {
+    const [membership] = await db.select().from(leadListMemberships).where(
+      and(eq(leadListMemberships.leadId, leadId), eq(leadListMemberships.listId, listId))
+    );
+    return !!membership;
+  }
+
+  async getAllLeadMemberships(): Promise<LeadListMembership[]> {
+    return db.select().from(leadListMemberships);
   }
 
   async getLeads(): Promise<Lead[]> {

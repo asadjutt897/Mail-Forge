@@ -72,6 +72,18 @@ export const insertLeadListSchema = createInsertSchema(leadLists).omit({ id: tru
 export type InsertLeadList = z.infer<typeof insertLeadListSchema>;
 export type LeadList = typeof leadLists.$inferSelect;
 
+// Lead List Membership - junction table for many-to-many relationship
+export const leadListMemberships = pgTable("lead_list_memberships", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  leadId: varchar("lead_id").notNull(),
+  listId: varchar("list_id").notNull(),
+  addedAt: text("added_at").notNull(),
+});
+
+export const insertLeadListMembershipSchema = createInsertSchema(leadListMemberships).omit({ id: true });
+export type InsertLeadListMembership = z.infer<typeof insertLeadListMembershipSchema>;
+export type LeadListMembership = typeof leadListMemberships.$inferSelect;
+
 // Lead - contact information
 export const leads = pgTable("leads", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
