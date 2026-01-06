@@ -40,6 +40,8 @@ import {
   type InsertAbTestVariant,
   type ScheduledCampaign,
   type InsertScheduledCampaign,
+  type EmailLog,
+  type InsertEmailLog,
   users,
   smtpAccounts,
   campaigns,
@@ -60,6 +62,7 @@ import {
   blacklist,
   abTestVariants,
   scheduledCampaigns,
+  emailLogs,
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, desc, sql, and, asc, or, like, gte, lte } from "drizzle-orm";
@@ -176,6 +179,9 @@ export interface IStorage {
 
   getAllTrackingEvents(): Promise<TrackingEvent[]>;
   getTrackingEventsByDate(startDate: string, endDate: string): Promise<TrackingEvent[]>;
+
+  getEmailLogs(limit?: number): Promise<EmailLog[]>;
+  createEmailLog(log: InsertEmailLog): Promise<EmailLog>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -688,6 +694,15 @@ export class DatabaseStorage implements IStorage {
     return db.select().from(trackingEvents)
       .where(and(gte(trackingEvents.occurredAt, startDate), lte(trackingEvents.occurredAt, endDate)))
       .orderBy(desc(trackingEvents.occurredAt));
+  }
+
+  async getEmailLogs(limit: number = 100): Promise<EmailLog[]> {
+    return db.select().from(emailLogs).orderBy(desc(emailLogs.sentAt)).limit(limit);
+  }
+
+  async createEmailLog(log: InsertEmailLog): Promise<EmailLog> {
+    const [created] = await db.insert(emailLogs).values(log).returning();
+    return created;
   }
 }
 

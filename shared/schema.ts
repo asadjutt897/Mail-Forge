@@ -335,6 +335,29 @@ export const insertScheduledCampaignSchema = createInsertSchema(scheduledCampaig
 export type InsertScheduledCampaign = z.infer<typeof insertScheduledCampaignSchema>;
 export type ScheduledCampaign = typeof scheduledCampaigns.$inferSelect;
 
+// Email Send Log - tracks every email sent
+export const emailLogs = pgTable("email_logs", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  campaignId: varchar("campaign_id"),
+  campaignName: text("campaign_name"),
+  recipientId: varchar("recipient_id"),
+  leadId: varchar("lead_id"),
+  leadEmail: text("lead_email").notNull(),
+  leadName: text("lead_name"),
+  smtpAccountId: varchar("smtp_account_id"),
+  smtpAccountLabel: text("smtp_account_label"),
+  subject: text("subject"),
+  status: text("status").notNull().default("sent"), // sent, failed, bounced
+  errorMessage: text("error_message"),
+  emailType: text("email_type").default("campaign"), // campaign, sequence, warmup
+  sequenceStep: integer("sequence_step"),
+  sentAt: text("sent_at").notNull(),
+});
+
+export const insertEmailLogSchema = createInsertSchema(emailLogs).omit({ id: true });
+export type InsertEmailLog = z.infer<typeof insertEmailLogSchema>;
+export type EmailLog = typeof emailLogs.$inferSelect;
+
 // Dashboard Stats type
 export type DashboardStats = {
   totalLeads: number;
