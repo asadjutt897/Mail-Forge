@@ -119,6 +119,17 @@ export async function registerRoutes(
     }
   });
 
+  // Email send history logs
+  app.get("/api/email-logs", async (req, res) => {
+    try {
+      const limit = req.query.limit ? parseInt(req.query.limit as string) : 100;
+      const logs = await storage.getEmailLogs(limit);
+      res.json(logs);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get email logs" });
+    }
+  });
+
   // Helper to mask sensitive data
   function maskSmtpAccount(account: any) {
     return {

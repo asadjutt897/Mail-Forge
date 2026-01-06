@@ -135,7 +135,9 @@ export async function sendSingleEmail(
   campaign: Campaign,
   recipient: CampaignRecipient,
   lead: Lead,
-  smtpAccount: SmtpAccount
+  smtpAccount: SmtpAccount,
+  emailType: string = "campaign",
+  sequenceStep?: number
 ): Promise<SendResult> {
   try {
     const transporter = await createTransporter(smtpAccount);
@@ -167,12 +169,47 @@ export async function sendSingleEmail(
 
     await rotator.updateAccountSendCount(smtpAccount.id);
 
+    // Log the email send
+    await storage.createEmailLog({
+      campaignId: campaign.id,
+      campaignName: campaign.name,
+      recipientId: recipient.id,
+      leadId: lead.id,
+      leadEmail: lead.email,
+      leadName: lead.firstName ? `${lead.firstName} ${lead.lastName || ""}`.trim() : null,
+      smtpAccountId: smtpAccount.id,
+      smtpAccountLabel: smtpAccount.label,
+      subject: campaign.subject || "",
+      status: "sent",
+      emailType,
+      sequenceStep,
+      sentAt: new Date().toISOString(),
+    });
+
     return {
       success: true,
       recipientId: recipient.id,
       smtpAccountId: smtpAccount.id,
     };
   } catch (error: any) {
+    // Log failed email attempt
+    await storage.createEmailLog({
+      campaignId: campaign.id,
+      campaignName: campaign.name,
+      recipientId: recipient.id,
+      leadId: lead.id,
+      leadEmail: lead.email,
+      leadName: lead.firstName ? `${lead.firstName} ${lead.lastName || ""}`.trim() : null,
+      smtpAccountId: smtpAccount.id,
+      smtpAccountLabel: smtpAccount.label,
+      subject: campaign.subject || "",
+      status: "failed",
+      errorMessage: error.message || "Send failed",
+      emailType,
+      sequenceStep,
+      sentAt: new Date().toISOString(),
+    });
+
     return {
       success: false,
       recipientId: recipient.id,
@@ -395,6 +432,7 @@ export async function processSequenceEnrollments(): Promise<{
     // Create a mock campaign object for sending
     const mockCampaign = {
       id: enrollment.sequenceId,
+      name: sequence.name,
       subject: currentStep.subject,
       htmlContent: currentStep.htmlContent,
       textContent: currentStep.textContent,
@@ -404,7 +442,7 @@ export async function processSequenceEnrollments(): Promise<{
       id: enrollment.id,
     } as any;
 
-    const result = await sendSingleEmail(mockCampaign, mockRecipient, lead, smtpAccount);
+    const result = await sendSingleEmail(mockCampaign, mockRecipient, lead, smtpAccount, "sequence", enrollment.currentStep || 1);
 
     if (result.success) {
       sent++;
