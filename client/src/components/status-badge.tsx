@@ -4,14 +4,16 @@ type StatusType =
   | "draft" | "scheduled" | "sending" | "paused" | "completed"
   | "pending" | "sent" | "opened" | "clicked" | "bounced" | "failed"
   | "valid" | "invalid" | "risky" | "unknown"
-  | "running";
+  | "running" | "paused_warmup" | "in_sequence";
 
 const statusConfig: Record<StatusType, { label: string; variant: "default" | "secondary" | "destructive" | "outline" }> = {
   draft: { label: "Draft", variant: "secondary" },
   scheduled: { label: "Scheduled", variant: "outline" },
   sending: { label: "Sending", variant: "default" },
   paused: { label: "Paused", variant: "secondary" },
+  paused_warmup: { label: "Paused - Warmup Limit", variant: "destructive" },
   completed: { label: "Completed", variant: "default" },
+  in_sequence: { label: "In Sequence", variant: "default" },
   pending: { label: "Pending", variant: "secondary" },
   running: { label: "Running", variant: "default" },
   sent: { label: "Sent", variant: "default" },

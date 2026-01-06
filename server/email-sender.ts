@@ -186,6 +186,7 @@ export async function processCampaignQueue(campaignId: string): Promise<{
   sent: number;
   failed: number;
   remaining: number;
+  pausedReason?: string;
 }> {
   const campaign = await storage.getCampaign(campaignId);
   if (!campaign) throw new Error("Campaign not found");
@@ -204,10 +205,13 @@ export async function processCampaignQueue(campaignId: string): Promise<{
 
   let sent = 0;
   let failed = 0;
+  let pausedDueToWarmup = false;
 
   for (const recipient of pendingRecipients) {
     const smtpAccount = await rotator.getNextAccount(allowedSmtpIds);
     if (!smtpAccount) {
+      // Check if it's due to warmup limits
+      pausedDueToWarmup = await checkIfWarmupLimitReached(allowedSmtpIds);
       break;
     }
 
@@ -262,10 +266,20 @@ export async function processCampaignQueue(campaignId: string): Promise<{
   const updatedRecipients = await storage.getCampaignRecipients(campaignId);
   const remaining = updatedRecipients.filter((r) => r.status === "pending" || r.status === "queued").length;
 
-  // For sequence campaigns, don't mark as completed - mark as "in_sequence"
-  const newStatus = remaining === 0 
-    ? (campaign.campaignType === "sequence" && sequenceSteps.length > 1 ? "in_sequence" : "completed")
-    : "sending";
+  // Determine campaign status
+  let newStatus: string;
+  let pausedReason: string | undefined;
+  
+  if (remaining === 0) {
+    // All emails sent
+    newStatus = campaign.campaignType === "sequence" && sequenceSteps.length > 1 ? "in_sequence" : "completed";
+  } else if (pausedDueToWarmup) {
+    // Paused due to warmup limit
+    newStatus = "paused_warmup";
+    pausedReason = "warmup_limit";
+  } else {
+    newStatus = "sending";
+  }
 
   await storage.updateCampaign(campaignId, {
     sentCount: (campaign.sentCount || 0) + sent,
@@ -273,7 +287,35 @@ export async function processCampaignQueue(campaignId: string): Promise<{
     status: newStatus,
   });
 
-  return { sent, failed, remaining };
+  return { sent, failed, remaining, pausedReason };
+}
+
+// Check if warmup limit is the reason no SMTP accounts are available
+async function checkIfWarmupLimitReached(allowedSmtpIds: string[] | null): Promise<boolean> {
+  const accounts = await storage.getSmtpAccounts();
+  const relevantAccounts = allowedSmtpIds 
+    ? accounts.filter(a => allowedSmtpIds.includes(a.id))
+    : accounts;
+  
+  const activeAccounts = relevantAccounts.filter(a => a.isActive);
+  if (activeAccounts.length === 0) return false;
+  
+  // Check if any active accounts have warmup enabled and are at their limit
+  const today = new Date().toISOString().split("T")[0];
+  
+  for (const account of activeAccounts) {
+    if (account.warmupEnabled) {
+      const isNewDay = account.lastSendDate !== today;
+      const currentCount = isNewDay ? 0 : (account.currentDayCount || 0);
+      const warmupLimit = getWarmupLimit(account.warmupStage || 0);
+      
+      if (currentCount >= warmupLimit) {
+        return true; // At least one account is at warmup limit
+      }
+    }
+  }
+  
+  return false;
 }
 
 // Create enrollment for a lead in a sequence and schedule next step

@@ -70,6 +70,11 @@ export default function CampaignDetailPage() {
     scheduledAt: "",
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   });
+  const [isResumeDialogOpen, setIsResumeDialogOpen] = useState(false);
+  const [resumeOptions, setResumeOptions] = useState({
+    newSmtpAccountIds: [] as string[],
+    disableWarmup: false,
+  });
 
   const { data: campaign, isLoading: campaignLoading } = useQuery<Campaign>({
     queryKey: ["/api/campaigns", id],
@@ -81,6 +86,10 @@ export default function CampaignDetailPage() {
 
   const { data: leads } = useQuery<Lead[]>({
     queryKey: ["/api/leads"],
+  });
+
+  const { data: smtpAccounts = [] } = useQuery<any[]>({
+    queryKey: ["/api/smtp-accounts"],
   });
 
   const { data: variants = [] } = useQuery<ABVariant[]>({
@@ -121,6 +130,22 @@ export default function CampaignDetailPage() {
     },
     onError: () => {
       toast({ title: "Failed to pause campaign", variant: "destructive" });
+    },
+  });
+
+  const resumeMutation = useMutation({
+    mutationFn: async (options: { newSmtpAccountIds?: string[]; disableWarmup?: boolean }) => {
+      return apiRequest("POST", `/api/campaigns/${id}/resume`, options);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/campaigns", id] });
+      queryClient.invalidateQueries({ queryKey: ["/api/smtp-accounts"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/activities"] });
+      setIsResumeDialogOpen(false);
+      toast({ title: "Campaign resumed" });
+    },
+    onError: (error: Error) => {
+      toast({ title: "Failed to resume campaign", description: error.message, variant: "destructive" });
     },
   });
 
@@ -278,6 +303,11 @@ export default function CampaignDetailPage() {
             <Button variant="secondary" onClick={() => pauseMutation.mutate()} disabled={pauseMutation.isPending} data-testid="button-pause">
               <Pause className="h-4 w-4 mr-2" />
               Pause
+            </Button>
+          ) : campaign.status === "paused_warmup" ? (
+            <Button onClick={() => setIsResumeDialogOpen(true)} data-testid="button-resume-warmup">
+              <Play className="h-4 w-4 mr-2" />
+              Resume Campaign
             </Button>
           ) : null}
         </div>
@@ -781,6 +811,98 @@ export default function CampaignDetailPage() {
               </Button>
             </div>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Resume Campaign Dialog for Warmup Paused */}
+      <Dialog open={isResumeDialogOpen} onOpenChange={setIsResumeDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Resume Campaign</DialogTitle>
+            <DialogDescription>
+              This campaign was paused because SMTP accounts reached their warmup limits.
+              Choose how to continue:
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="p-3 bg-amber-50 dark:bg-amber-950 rounded-md border border-amber-200 dark:border-amber-800">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="h-5 w-5 text-amber-600 dark:text-amber-400 mt-0.5" />
+                <div className="text-sm">
+                  <p className="font-medium text-amber-800 dark:text-amber-200">Warmup Limit Reached</p>
+                  <p className="text-amber-700 dark:text-amber-300">
+                    The selected SMTP accounts have reached their daily warmup limit.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id="disable-warmup"
+                  checked={resumeOptions.disableWarmup}
+                  onCheckedChange={(checked) => 
+                    setResumeOptions(prev => ({ ...prev, disableWarmup: !!checked }))
+                  }
+                  data-testid="checkbox-disable-warmup"
+                />
+                <Label htmlFor="disable-warmup" className="text-sm font-normal cursor-pointer">
+                  Disable warmup on current SMTP accounts and continue sending
+                </Label>
+              </div>
+
+              <div className="space-y-2">
+                <Label className="text-sm">Or select different SMTP accounts:</Label>
+                <div className="max-h-40 overflow-auto border rounded-md p-2 space-y-1">
+                  {smtpAccounts
+                    .filter(smtp => smtp.isActive && !(campaign?.smtpAccountIds || []).includes(smtp.id))
+                    .map(smtp => (
+                      <div key={smtp.id} className="flex items-center gap-2">
+                        <Checkbox
+                          id={`smtp-${smtp.id}`}
+                          checked={resumeOptions.newSmtpAccountIds.includes(smtp.id)}
+                          onCheckedChange={(checked) => {
+                            setResumeOptions(prev => ({
+                              ...prev,
+                              newSmtpAccountIds: checked
+                                ? [...prev.newSmtpAccountIds, smtp.id]
+                                : prev.newSmtpAccountIds.filter(id => id !== smtp.id)
+                            }));
+                          }}
+                          data-testid={`checkbox-smtp-${smtp.id}`}
+                        />
+                        <Label htmlFor={`smtp-${smtp.id}`} className="text-sm font-normal cursor-pointer">
+                          {smtp.label || smtp.fromEmail}
+                          {smtp.warmupEnabled && (
+                            <Badge variant="secondary" className="ml-2">
+                              Warmup: Stage {smtp.warmupStage}
+                            </Badge>
+                          )}
+                        </Label>
+                      </div>
+                    ))}
+                  {smtpAccounts.filter(smtp => smtp.isActive && !(campaign?.smtpAccountIds || []).includes(smtp.id)).length === 0 && (
+                    <p className="text-sm text-muted-foreground text-center py-2">
+                      No other active SMTP accounts available
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setIsResumeDialogOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => resumeMutation.mutate(resumeOptions)}
+              disabled={resumeMutation.isPending || (!resumeOptions.disableWarmup && resumeOptions.newSmtpAccountIds.length === 0)}
+              data-testid="button-confirm-resume"
+            >
+              {resumeMutation.isPending ? "Resuming..." : "Resume Campaign"}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

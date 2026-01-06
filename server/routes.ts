@@ -518,6 +518,65 @@ export async function registerRoutes(
     }
   });
 
+  // Resume campaign with options (for warmup paused campaigns)
+  app.post("/api/campaigns/:id/resume", async (req, res) => {
+    try {
+      const campaign = await storage.getCampaign(req.params.id);
+      if (!campaign) {
+        return res.status(404).json({ error: "Campaign not found" });
+      }
+
+      const { newSmtpAccountIds, disableWarmup } = req.body;
+
+      // If user wants to use different SMTP accounts
+      if (newSmtpAccountIds && Array.isArray(newSmtpAccountIds) && newSmtpAccountIds.length > 0) {
+        await storage.updateCampaign(req.params.id, {
+          smtpAccountIds: newSmtpAccountIds,
+        });
+      }
+
+      // If user wants to disable warmup on current SMTP accounts
+      if (disableWarmup) {
+        let smtpIds = newSmtpAccountIds;
+        if (!smtpIds || smtpIds.length === 0) {
+          smtpIds = campaign.smtpAccountIds;
+        }
+        // If still empty, it means campaign uses all active accounts
+        if (!smtpIds || smtpIds.length === 0) {
+          const allAccounts = await storage.getSmtpAccounts();
+          smtpIds = allAccounts.filter(a => a.isActive).map(a => a.id);
+        }
+        for (const smtpId of smtpIds) {
+          await storage.updateSmtpAccount(smtpId, { warmupEnabled: false });
+        }
+      }
+
+      // Reset status to sending and continue
+      await storage.updateCampaign(req.params.id, { status: "sending" });
+
+      // Process the queue
+      const result = await processCampaignQueue(req.params.id);
+
+      await logActivity(
+        "campaign",
+        req.params.id,
+        "Resumed campaign",
+        `Sent: ${result.sent}, Failed: ${result.failed}, Remaining: ${result.remaining}`
+      );
+
+      res.json({
+        success: true,
+        sentCount: result.sent,
+        failedCount: result.failed,
+        remainingCount: result.remaining,
+        status: result.remaining === 0 ? "completed" : (result.pausedReason ? "paused_warmup" : "sending"),
+      });
+    } catch (error) {
+      console.error("Error resuming campaign:", error);
+      res.status(500).json({ error: "Failed to resume campaign" });
+    }
+  });
+
   // Campaign Recipients
   app.get("/api/campaigns/:id/recipients", async (req, res) => {
     try {
