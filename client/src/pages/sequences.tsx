@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
@@ -10,8 +10,8 @@ import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, GitBranch, Trash2, Clock, Mail, Users } from "lucide-react";
-import type { EmailSequence } from "@shared/schema";
+import { Plus, GitBranch, Trash2, Clock, Mail, Users, Pencil, Eye } from "lucide-react";
+import type { EmailSequence, SequenceStep as DBSequenceStep } from "@shared/schema";
 
 interface SequenceStep {
   subject: string;
@@ -23,9 +23,19 @@ interface SequenceStep {
   useSpecificTime: boolean; // Whether to use specific time vs delay
 }
 
+interface SequenceWithSteps extends EmailSequence {
+  steps?: DBSequenceStep[];
+  totalSteps?: number;
+  enrolledCount?: number;
+  stopOnReply?: boolean;
+  stopOnClick?: boolean;
+}
+
 export default function SequencesPage() {
   const { toast } = useToast();
   const [isDialogOpen, setIsDialogOpen] = useState(false);
+  const [isViewMode, setIsViewMode] = useState(false);
+  const [editingSequence, setEditingSequence] = useState<SequenceWithSteps | null>(null);
   const [formData, setFormData] = useState({
     name: "",
     description: "",
@@ -36,7 +46,7 @@ export default function SequencesPage() {
     { subject: "", body: "", delayDays: 0, delayHours: 0, delayMinutes: 0, sendAtTime: "09:00", useSpecificTime: false },
   ]);
 
-  const { data: sequences = [], isLoading } = useQuery<EmailSequence[]>({
+  const { data: sequences = [], isLoading } = useQuery<SequenceWithSteps[]>({
     queryKey: ["/api/sequences"],
   });
 
@@ -79,6 +89,89 @@ export default function SequencesPage() {
     },
   });
 
+  const updateMutation = useMutation({
+    mutationFn: async ({ id, data }: { id: string; data: { name: string; description: string; stopOnReply: boolean; stopOnClick: boolean; steps: SequenceStep[] } }) => {
+      // First update the sequence metadata
+      await apiRequest("PATCH", `/api/sequences/${id}`, {
+        name: data.name,
+        description: data.description,
+        stopOnReply: data.stopOnReply,
+        stopOnClick: data.stopOnClick,
+      });
+      
+      // Delete all existing steps and recreate them
+      if (editingSequence?.steps) {
+        for (const step of editingSequence.steps) {
+          await apiRequest("DELETE", `/api/sequences/${id}/steps/${step.id}`);
+        }
+      }
+      
+      // Create new steps
+      for (let i = 0; i < data.steps.length; i++) {
+        const step = data.steps[i];
+        await apiRequest("POST", `/api/sequences/${id}/steps`, {
+          subject: step.subject,
+          htmlContent: step.body,
+          delayDays: step.delayDays,
+          delayHours: step.delayHours,
+          delayMinutes: step.delayMinutes,
+          sendAtTime: step.sendAtTime,
+          useSpecificTime: step.useSpecificTime,
+          stepOrder: i + 1,
+        });
+      }
+      
+      return { success: true };
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/sequences"] });
+      setIsDialogOpen(false);
+      setEditingSequence(null);
+      setIsViewMode(false);
+      resetForm();
+      toast({ title: "Sequence updated successfully" });
+    },
+    onError: (error: Error) => {
+      console.error("Sequence update error:", error);
+      toast({ title: "Failed to update sequence", description: error.message, variant: "destructive" });
+    },
+  });
+
+  // Load sequence details for editing
+  const loadSequenceForEdit = async (sequence: SequenceWithSteps, viewOnly: boolean = false) => {
+    try {
+      const response = await fetch(`/api/sequences/${sequence.id}`);
+      const data: SequenceWithSteps = await response.json();
+      
+      setEditingSequence(data);
+      setIsViewMode(viewOnly);
+      setFormData({
+        name: data.name,
+        description: data.description || "",
+        stopOnReply: data.stopOnReply ?? true,
+        stopOnClick: data.stopOnClick ?? false,
+      });
+      
+      if (data.steps && data.steps.length > 0) {
+        setSteps(data.steps.map((step: DBSequenceStep) => ({
+          subject: step.subject || "",
+          body: step.htmlContent || "",
+          delayDays: step.delayDays || 0,
+          delayHours: step.delayHours || 0,
+          delayMinutes: step.delayMinutes || 0,
+          sendAtTime: step.sendAtTime || "09:00",
+          useSpecificTime: step.useSpecificTime ?? false,
+        })));
+      } else {
+        setSteps([{ subject: "", body: "", delayDays: 0, delayHours: 0, delayMinutes: 0, sendAtTime: "09:00", useSpecificTime: false }]);
+      }
+      
+      setIsDialogOpen(true);
+    } catch (error) {
+      toast({ title: "Failed to load sequence details", variant: "destructive" });
+    }
+  };
+
   const resetForm = () => {
     setFormData({ name: "", description: "", stopOnReply: true, stopOnClick: false });
     setSteps([{ subject: "", body: "", delayDays: 0, delayHours: 0, delayMinutes: 0, sendAtTime: "09:00", useSpecificTime: false }]);
@@ -101,7 +194,20 @@ export default function SequencesPage() {
   };
 
   const handleSubmit = () => {
-    createMutation.mutate({ ...formData, steps });
+    if (editingSequence) {
+      updateMutation.mutate({ id: editingSequence.id, data: { ...formData, steps } });
+    } else {
+      createMutation.mutate({ ...formData, steps });
+    }
+  };
+
+  const handleDialogClose = (open: boolean) => {
+    setIsDialogOpen(open);
+    if (!open) {
+      resetForm();
+      setEditingSequence(null);
+      setIsViewMode(false);
+    }
   };
 
   if (isLoading) {
@@ -126,10 +232,7 @@ export default function SequencesPage() {
           <h1 className="text-2xl font-semibold" data-testid="text-page-title">Email Sequences</h1>
           <p className="text-muted-foreground">Create automated drip campaigns with timed follow-ups</p>
         </div>
-        <Dialog open={isDialogOpen} onOpenChange={(open) => {
-          setIsDialogOpen(open);
-          if (!open) resetForm();
-        }}>
+        <Dialog open={isDialogOpen} onOpenChange={handleDialogClose}>
           <DialogTrigger asChild>
             <Button data-testid="button-new-sequence">
               <Plus className="h-4 w-4 mr-2" />
@@ -138,9 +241,15 @@ export default function SequencesPage() {
           </DialogTrigger>
           <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
             <DialogHeader>
-              <DialogTitle>Create Sequence</DialogTitle>
+              <DialogTitle>
+                {isViewMode ? "View Sequence" : editingSequence ? "Edit Sequence" : "Create Sequence"}
+              </DialogTitle>
               <DialogDescription>
-                Build an automated email sequence with multiple steps
+                {isViewMode 
+                  ? "View the details of this email sequence" 
+                  : editingSequence 
+                    ? "Modify your email sequence configuration"
+                    : "Build an automated email sequence with multiple steps"}
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-6 pt-4">
@@ -151,6 +260,7 @@ export default function SequencesPage() {
                     placeholder="e.g., Sales Follow-up Sequence"
                     value={formData.name}
                     onChange={(e) => setFormData(prev => ({ ...prev, name: e.target.value }))}
+                    disabled={isViewMode}
                     data-testid="input-sequence-name"
                   />
                 </div>
@@ -160,6 +270,7 @@ export default function SequencesPage() {
                     placeholder="Brief description..."
                     value={formData.description}
                     onChange={(e) => setFormData(prev => ({ ...prev, description: e.target.value }))}
+                    disabled={isViewMode}
                     data-testid="input-sequence-description"
                   />
                 </div>
@@ -170,6 +281,7 @@ export default function SequencesPage() {
                   <Switch
                     checked={formData.stopOnReply}
                     onCheckedChange={(checked) => setFormData(prev => ({ ...prev, stopOnReply: checked }))}
+                    disabled={isViewMode}
                     data-testid="switch-stop-on-reply"
                   />
                   <Label className="cursor-pointer">Stop on reply</Label>
@@ -178,6 +290,7 @@ export default function SequencesPage() {
                   <Switch
                     checked={formData.stopOnClick}
                     onCheckedChange={(checked) => setFormData(prev => ({ ...prev, stopOnClick: checked }))}
+                    disabled={isViewMode}
                     data-testid="switch-stop-on-click"
                   />
                   <Label className="cursor-pointer">Stop on click</Label>
@@ -187,10 +300,12 @@ export default function SequencesPage() {
               <div className="space-y-4">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <Label className="text-base font-medium">Sequence Steps</Label>
-                  <Button variant="outline" size="sm" onClick={addStep} data-testid="button-add-step">
-                    <Plus className="h-3 w-3 mr-1" />
-                    Add Step
-                  </Button>
+                  {!isViewMode && (
+                    <Button variant="outline" size="sm" onClick={addStep} data-testid="button-add-step">
+                      <Plus className="h-3 w-3 mr-1" />
+                      Add Step
+                    </Button>
+                  )}
                 </div>
 
                 {steps.map((step, index) => (
@@ -198,7 +313,7 @@ export default function SequencesPage() {
                     <CardHeader className="pb-2">
                       <div className="flex items-center justify-between gap-2">
                         <CardTitle className="text-sm">Step {index + 1}</CardTitle>
-                        {steps.length > 1 && (
+                        {steps.length > 1 && !isViewMode && (
                           <Button
                             variant="ghost"
                             size="icon"
@@ -222,6 +337,7 @@ export default function SequencesPage() {
                               value={step.delayDays}
                               onChange={(e) => updateStep(index, "delayDays", parseInt(e.target.value) || 0)}
                               className="w-16"
+                              disabled={isViewMode}
                               data-testid={`input-step-${index}-delay-days`}
                             />
                             <span className="text-sm text-muted-foreground">days</span>
@@ -232,6 +348,7 @@ export default function SequencesPage() {
                               value={step.delayHours}
                               onChange={(e) => updateStep(index, "delayHours", parseInt(e.target.value) || 0)}
                               className="w-16"
+                              disabled={isViewMode}
                               data-testid={`input-step-${index}-delay-hours`}
                             />
                             <span className="text-sm text-muted-foreground">hours</span>
@@ -242,6 +359,7 @@ export default function SequencesPage() {
                               value={step.delayMinutes}
                               onChange={(e) => updateStep(index, "delayMinutes", parseInt(e.target.value) || 0)}
                               className="w-16"
+                              disabled={isViewMode}
                               data-testid={`input-step-${index}-delay-minutes`}
                             />
                             <span className="text-sm text-muted-foreground">minutes after previous step</span>
@@ -251,6 +369,7 @@ export default function SequencesPage() {
                               <Switch
                                 checked={step.useSpecificTime}
                                 onCheckedChange={(checked) => updateStep(index, "useSpecificTime", checked)}
+                                disabled={isViewMode}
                                 data-testid={`switch-step-${index}-specific-time`}
                               />
                               <Label className="text-sm cursor-pointer">Send at specific time</Label>
@@ -262,6 +381,7 @@ export default function SequencesPage() {
                                   value={step.sendAtTime}
                                   onChange={(e) => updateStep(index, "sendAtTime", e.target.value)}
                                   className="w-32"
+                                  disabled={isViewMode}
                                   data-testid={`input-step-${index}-send-time`}
                                 />
                                 <span className="text-sm text-muted-foreground">(local time)</span>
@@ -276,6 +396,7 @@ export default function SequencesPage() {
                           placeholder="Email subject..."
                           value={step.subject}
                           onChange={(e) => updateStep(index, "subject", e.target.value)}
+                          disabled={isViewMode}
                           data-testid={`input-step-${index}-subject`}
                         />
                       </div>
@@ -286,6 +407,7 @@ export default function SequencesPage() {
                           value={step.body}
                           onChange={(e) => updateStep(index, "body", e.target.value)}
                           className="min-h-[100px]"
+                          disabled={isViewMode}
                           data-testid={`input-step-${index}-body`}
                         />
                       </div>
@@ -295,16 +417,18 @@ export default function SequencesPage() {
               </div>
 
               <div className="flex justify-end gap-2">
-                <Button variant="outline" onClick={() => setIsDialogOpen(false)}>
-                  Cancel
+                <Button variant="outline" onClick={() => handleDialogClose(false)}>
+                  {isViewMode ? "Close" : "Cancel"}
                 </Button>
-                <Button 
-                  onClick={handleSubmit}
-                  disabled={!formData.name || steps.some(s => !s.subject || !s.body) || createMutation.isPending}
-                  data-testid="button-create-sequence"
-                >
-                  Create Sequence
-                </Button>
+                {!isViewMode && (
+                  <Button 
+                    onClick={handleSubmit}
+                    disabled={!formData.name || steps.some(s => !s.subject || !s.body) || createMutation.isPending || updateMutation.isPending}
+                    data-testid="button-save-sequence"
+                  >
+                    {editingSequence ? "Save Changes" : "Create Sequence"}
+                  </Button>
+                )}
               </div>
             </div>
           </DialogContent>
@@ -352,6 +476,24 @@ export default function SequencesPage() {
                   </div>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => loadSequenceForEdit(sequence, true)}
+                    data-testid={`button-view-sequence-${sequence.id}`}
+                  >
+                    <Eye className="h-3 w-3 mr-1" />
+                    View
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => loadSequenceForEdit(sequence, false)}
+                    data-testid={`button-edit-sequence-${sequence.id}`}
+                  >
+                    <Pencil className="h-3 w-3 mr-1" />
+                    Edit
+                  </Button>
                   <Button
                     variant="outline"
                     size="sm"
