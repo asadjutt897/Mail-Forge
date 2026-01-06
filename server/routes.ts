@@ -794,6 +794,34 @@ export async function registerRoutes(
     }
   });
 
+  app.post("/api/leads/add-to-list", async (req, res) => {
+    try {
+      const { leadIds, listId } = req.body;
+      if (!leadIds || !Array.isArray(leadIds) || leadIds.length === 0) {
+        return res.status(400).json({ error: "Lead IDs are required" });
+      }
+      if (!listId) {
+        return res.status(400).json({ error: "List ID is required" });
+      }
+
+      const list = await storage.getLeadList(listId);
+      if (!list) {
+        return res.status(404).json({ error: "List not found" });
+      }
+
+      let updated = 0;
+      for (const leadId of leadIds) {
+        const lead = await storage.updateLead(leadId, { listId });
+        if (lead) updated++;
+      }
+
+      await logActivity("lead", null, "Added leads to list", `${updated} leads added to ${list.name}`);
+      res.json({ success: true, count: updated });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to add leads to list" });
+    }
+  });
+
   app.patch("/api/leads/:id", async (req, res) => {
     try {
       const lead = await storage.updateLead(req.params.id, req.body);

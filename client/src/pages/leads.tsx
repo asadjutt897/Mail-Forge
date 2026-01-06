@@ -79,6 +79,9 @@ export default function LeadsPage() {
   const [csvListId, setCsvListId] = useState("");
   const [newListName, setNewListName] = useState("");
   const [newListDescription, setNewListDescription] = useState("");
+  const [companyFilter, setCompanyFilter] = useState<string>("all");
+  const [isAddToListDialogOpen, setIsAddToListDialogOpen] = useState(false);
+  const [addToListId, setAddToListId] = useState("");
 
   const { data: leads, isLoading } = useQuery<Lead[]>({
     queryKey: ["/api/leads"],
@@ -188,10 +191,30 @@ export default function LeadsPage() {
     },
   });
 
+  const addToListMutation = useMutation({
+    mutationFn: async ({ leadIds, listId }: { leadIds: string[]; listId: string }) => {
+      return apiRequest("POST", "/api/leads/add-to-list", { leadIds, listId });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/leads"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/lead-lists"] });
+      setSelectedLeads([]);
+      setIsAddToListDialogOpen(false);
+      setAddToListId("");
+      toast({ title: "Leads added to list successfully" });
+    },
+    onError: () => {
+      toast({ title: "Failed to add leads to list", variant: "destructive" });
+    },
+  });
+
   const getListName = (listId: string | null | undefined) => {
     if (!listId) return null;
     return leadLists?.find(l => l.id === listId)?.name || null;
   };
+
+  // Get unique companies for filter dropdown
+  const uniqueCompanies = [...new Set(leads?.map(l => l.company).filter(Boolean) || [])].sort() as string[];
 
   const filteredLeads = leads?.filter((lead) => {
     const matchesSearch =
@@ -201,7 +224,8 @@ export default function LeadsPage() {
       lead.company?.toLowerCase().includes(searchQuery.toLowerCase());
     const matchesStatus = statusFilter === "all" || lead.verificationStatus === statusFilter;
     const matchesList = listFilter === "all" || lead.listId === listFilter || (listFilter === "unassigned" && !lead.listId);
-    return matchesSearch && matchesStatus && matchesList;
+    const matchesCompany = companyFilter === "all" || lead.company === companyFilter;
+    return matchesSearch && matchesStatus && matchesList && matchesCompany;
   });
 
   const toggleLeadSelection = (leadId: string) => {
@@ -328,6 +352,15 @@ export default function LeadsPage() {
               <Button
                 variant="outline"
                 size="sm"
+                onClick={() => setIsAddToListDialogOpen(true)}
+                data-testid="button-add-to-list"
+              >
+                <FolderPlus className="h-4 w-4 mr-2" />
+                Add to List
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
                 onClick={() => verifyMutation.mutate(selectedLeads)}
                 disabled={verifyMutation.isPending}
                 data-testid="button-verify-selected"
@@ -372,6 +405,35 @@ export default function LeadsPage() {
                 <SelectItem value="risky">Risky</SelectItem>
               </SelectContent>
             </Select>
+            <Select value={listFilter} onValueChange={setListFilter}>
+              <SelectTrigger className="w-40" data-testid="select-list-filter">
+                <SelectValue placeholder="Filter by list" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Lists</SelectItem>
+                <SelectItem value="unassigned">Unassigned</SelectItem>
+                {(leadLists || []).map((list) => (
+                  <SelectItem key={list.id} value={list.id}>
+                    {list.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {uniqueCompanies.length > 0 && (
+              <Select value={companyFilter} onValueChange={setCompanyFilter}>
+                <SelectTrigger className="w-40" data-testid="select-company-filter">
+                  <SelectValue placeholder="Filter by company" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Companies</SelectItem>
+                  {uniqueCompanies.map((company) => (
+                    <SelectItem key={company} value={company}>
+                      {company}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
           </div>
         </CardHeader>
         <CardContent className="p-0">
@@ -690,6 +752,56 @@ export default function LeadsPage() {
               data-testid="button-submit-list"
             >
               {createListMutation.isPending ? "Creating..." : "Create List"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={isAddToListDialogOpen} onOpenChange={setIsAddToListDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Add Leads to List</DialogTitle>
+            <DialogDescription>
+              Select a list to add the {selectedLeads.length} selected lead{selectedLeads.length !== 1 ? "s" : ""} to.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <div className="space-y-2">
+              <Label htmlFor="add-to-list">Select List *</Label>
+              <Select
+                value={addToListId}
+                onValueChange={setAddToListId}
+              >
+                <SelectTrigger data-testid="select-add-to-list">
+                  <SelectValue placeholder="Select a list" />
+                </SelectTrigger>
+                <SelectContent>
+                  {leadLists?.length === 0 ? (
+                    <SelectItem value="no-lists" disabled>No lists available</SelectItem>
+                  ) : (
+                    leadLists?.map((list) => (
+                      <SelectItem key={list.id} value={list.id}>
+                        {list.name} ({list.leadCount || 0} leads)
+                      </SelectItem>
+                    ))
+                  )}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => {
+              setIsAddToListDialogOpen(false);
+              setAddToListId("");
+            }}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => addToListMutation.mutate({ leadIds: selectedLeads, listId: addToListId })}
+              disabled={addToListMutation.isPending || !addToListId}
+              data-testid="button-submit-add-to-list"
+            >
+              {addToListMutation.isPending ? "Adding..." : "Add to List"}
             </Button>
           </DialogFooter>
         </DialogContent>
