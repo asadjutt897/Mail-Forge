@@ -19,6 +19,7 @@ import TemplatesPage from "@/pages/templates";
 import SequencesPage from "@/pages/sequences";
 import AnalyticsPage from "@/pages/analytics";
 import SuppressionPage from "@/pages/suppression";
+import EmailHistoryPage from "@/pages/email-history";
 
 function Router() {
   return (
@@ -30,6 +31,7 @@ function Router() {
       <Route path="/sequences" component={SequencesPage} />
       <Route path="/leads" component={LeadsPage} />
       <Route path="/analytics" component={AnalyticsPage} />
+      <Route path="/email-history" component={EmailHistoryPage} />
       <Route path="/verification" component={VerificationPage} />
       <Route path="/extractor" component={ExtractorPage} />
       <Route path="/suppression" component={SuppressionPage} />

@@ -11,6 +11,7 @@ import {
   GitBranch,
   BarChart3,
   ShieldOff,
+  History,
 } from "lucide-react";
 import {
   Sidebar,
@@ -55,6 +56,11 @@ const mainItems = [
     title: "Analytics",
     url: "/analytics",
     icon: BarChart3,
+  },
+  {
+    title: "Email History",
+    url: "/email-history",
+    icon: History,
   },
 ];
 
