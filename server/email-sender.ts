@@ -397,105 +397,127 @@ export async function processSequenceEnrollments(): Promise<{
       continue;
     }
 
-    // Get the sequence and steps
-    const sequence = await storage.getEmailSequence(enrollment.sequenceId);
-    if (!sequence || !sequence.isActive) {
-      await storage.updateSequenceEnrollment(enrollment.id, { status: "cancelled" });
+    // Try to acquire lock to prevent double-sends
+    const locked = await storage.lockEnrollmentForProcessing(enrollment.id);
+    if (!locked) {
+      // Another process is handling this enrollment
+      console.log(`Enrollment ${enrollment.id} is being processed by another instance, skipping`);
       continue;
     }
 
-    const steps = await storage.getSequenceSteps(enrollment.sequenceId);
-    steps.sort((a, b) => a.stepOrder - b.stepOrder);
-
-    const currentStepIndex = (enrollment.currentStep || 1) - 1; // currentStep is 1-indexed
-    if (currentStepIndex >= steps.length) {
-      // All steps completed
-      await storage.updateSequenceEnrollment(enrollment.id, { 
-        status: "completed",
-        completedAt: now.toISOString()
-      });
-      continue;
-    }
-
-    const currentStep = steps[currentStepIndex];
-    const lead = await storage.getLead(enrollment.leadId);
-    if (!lead) {
-      await storage.updateSequenceEnrollment(enrollment.id, { status: "cancelled" });
-      continue;
-    }
-
-    // Get an SMTP account
-    const smtpAccount = await rotator.getNextAccount();
-    if (!smtpAccount) {
-      console.log("No SMTP account available for sequence email");
-      continue;
-    }
-
-    // Create a mock campaign object for sending
-    const mockCampaign = {
-      id: enrollment.sequenceId,
-      name: sequence.name,
-      subject: currentStep.subject,
-      htmlContent: currentStep.htmlContent,
-      textContent: currentStep.textContent,
-    } as any;
-
-    const mockRecipient = {
-      id: enrollment.id,
-    } as any;
-
-    const result = await sendSingleEmail(mockCampaign, mockRecipient, lead, smtpAccount, "sequence", enrollment.currentStep || 1);
-
-    if (result.success) {
-      sent++;
-      
-      // Update campaign sentCount for sequence emails
-      const campaigns = await storage.getCampaigns();
-      const sequenceCampaigns = campaigns.filter(c => c.sequenceId === enrollment.sequenceId && c.status === "in_sequence");
-      for (const campaign of sequenceCampaigns) {
-        await storage.updateCampaign(campaign.id, {
-          sentCount: (campaign.sentCount || 0) + 1,
-        });
+    try {
+      // Get the sequence and steps
+      const sequence = await storage.getEmailSequence(enrollment.sequenceId);
+      if (!sequence || !sequence.isActive) {
+        await storage.updateSequenceEnrollment(enrollment.id, { status: "cancelled" });
+        await storage.unlockEnrollment(enrollment.id);
+        continue;
       }
-      
-      // Check if there are more steps
-      const nextStepIndex = currentStepIndex + 1;
-      if (nextStepIndex < steps.length) {
-        const nextStep = steps[nextStepIndex];
-        const delayMs = 
-          ((nextStep.delayDays || 0) * 24 * 60 * 60 * 1000) +
-          ((nextStep.delayHours || 0) * 60 * 60 * 1000) +
-          ((nextStep.delayMinutes || 0) * 60 * 1000);
-        
-        const nextSendAt = new Date(now.getTime() + delayMs);
-        
-        await storage.updateSequenceEnrollment(enrollment.id, {
-          currentStep: (enrollment.currentStep || 1) + 1,
-          nextSendAt: nextSendAt.toISOString(),
-        });
-      } else {
-        // Sequence completed for this lead
-        await storage.updateSequenceEnrollment(enrollment.id, {
+
+      const steps = await storage.getSequenceSteps(enrollment.sequenceId);
+      steps.sort((a, b) => a.stepOrder - b.stepOrder);
+
+      const currentStepIndex = (enrollment.currentStep || 1) - 1; // currentStep is 1-indexed
+      if (currentStepIndex >= steps.length) {
+        // All steps completed
+        await storage.updateSequenceEnrollment(enrollment.id, { 
           status: "completed",
-          completedAt: now.toISOString(),
+          completedAt: now.toISOString()
+        });
+        await storage.unlockEnrollment(enrollment.id);
+        continue;
+      }
+
+      const currentStep = steps[currentStepIndex];
+      const lead = await storage.getLead(enrollment.leadId);
+      if (!lead) {
+        await storage.updateSequenceEnrollment(enrollment.id, { status: "cancelled" });
+        await storage.unlockEnrollment(enrollment.id);
+        continue;
+      }
+
+      // Get an SMTP account
+      const smtpAccount = await rotator.getNextAccount();
+      if (!smtpAccount) {
+        console.log("No SMTP account available for sequence email");
+        await storage.unlockEnrollment(enrollment.id);
+        continue;
+      }
+
+      // Create a mock campaign object for sending
+      const mockCampaign = {
+        id: enrollment.sequenceId,
+        name: sequence.name,
+        subject: currentStep.subject,
+        htmlContent: currentStep.htmlContent,
+        textContent: currentStep.textContent,
+      } as any;
+
+      const mockRecipient = {
+        id: enrollment.id,
+      } as any;
+
+      const result = await sendSingleEmail(mockCampaign, mockRecipient, lead, smtpAccount, "sequence", enrollment.currentStep || 1);
+
+      if (result.success) {
+        sent++;
+        
+        // Update lastStepSentAt for idempotency tracking
+        await storage.updateSequenceEnrollment(enrollment.id, {
+          lastStepSentAt: now.toISOString(),
         });
         
-        // Check if all enrollments for this sequence are now completed
-        const allEnrollments = await storage.getSequenceEnrollments(enrollment.sequenceId);
-        const activeEnrollments = allEnrollments.filter(e => e.status === "active");
+        // Update campaign sentCount for sequence emails
+        const campaigns = await storage.getCampaigns();
+        const sequenceCampaigns = campaigns.filter(c => c.sequenceId === enrollment.sequenceId && c.status === "in_sequence");
+        for (const campaign of sequenceCampaigns) {
+          await storage.updateCampaign(campaign.id, {
+            sentCount: (campaign.sentCount || 0) + 1,
+          });
+        }
         
-        if (activeEnrollments.length === 0) {
-          // All enrollments completed - mark associated campaigns as completed
-          for (const campaign of sequenceCampaigns) {
-            await storage.updateCampaign(campaign.id, {
-              status: "completed",
-            });
+        // Check if there are more steps
+        const nextStepIndex = currentStepIndex + 1;
+        if (nextStepIndex < steps.length) {
+          const nextStep = steps[nextStepIndex];
+          const delayMs = 
+            ((nextStep.delayDays || 0) * 24 * 60 * 60 * 1000) +
+            ((nextStep.delayHours || 0) * 60 * 60 * 1000) +
+            ((nextStep.delayMinutes || 0) * 60 * 1000);
+          
+          const nextSendAt = new Date(now.getTime() + delayMs);
+          
+          await storage.updateSequenceEnrollment(enrollment.id, {
+            currentStep: (enrollment.currentStep || 1) + 1,
+            nextSendAt: nextSendAt.toISOString(),
+          });
+        } else {
+          // Sequence completed for this lead
+          await storage.updateSequenceEnrollment(enrollment.id, {
+            status: "completed",
+            completedAt: now.toISOString(),
+          });
+          
+          // Check if all enrollments for this sequence are now completed
+          const allEnrollments = await storage.getSequenceEnrollments(enrollment.sequenceId);
+          const activeEnrollments = allEnrollments.filter(e => e.status === "active");
+          
+          if (activeEnrollments.length === 0) {
+            // All enrollments completed - mark associated campaigns as completed
+            for (const campaign of sequenceCampaigns) {
+              await storage.updateCampaign(campaign.id, {
+                status: "completed",
+              });
+            }
           }
         }
+      } else {
+        failed++;
+        console.log(`Failed to send sequence email: ${result.error}`);
       }
-    } else {
-      failed++;
-      console.log(`Failed to send sequence email: ${result.error}`);
+    } finally {
+      // Always unlock the enrollment after processing
+      await storage.unlockEnrollment(enrollment.id);
     }
 
     // Throttle between sends

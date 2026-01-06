@@ -73,6 +73,7 @@ export type InsertLeadList = z.infer<typeof insertLeadListSchema>;
 export type LeadList = typeof leadLists.$inferSelect;
 
 // Lead List Membership - junction table for many-to-many relationship
+// Note: leadId + listId should be unique (enforced in application layer)
 export const leadListMemberships = pgTable("lead_list_memberships", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   leadId: varchar("lead_id").notNull(),
@@ -204,11 +205,13 @@ export const emailQueue = pgTable("email_queue", {
   campaignId: varchar("campaign_id").notNull(),
   recipientId: varchar("recipient_id").notNull(),
   smtpAccountId: varchar("smtp_account_id"),
-  status: text("status").notNull().default("queued"), // queued, processing, sent, failed
+  status: text("status").notNull().default("queued"), // queued, processing, sent, failed, retry_pending
   priority: integer("priority").default(5), // 1=highest, 10=lowest
   scheduledAt: text("scheduled_at"),
   processedAt: text("processed_at"),
   attempts: integer("attempts").default(0),
+  maxAttempts: integer("max_attempts").default(3),
+  nextRetryAt: text("next_retry_at"),
   errorMessage: text("error_message"),
   createdAt: text("created_at").notNull(),
 });
@@ -280,6 +283,10 @@ export const sequenceEnrollments = pgTable("sequence_enrollments", {
   nextSendAt: text("next_send_at"),
   completedAt: text("completed_at"),
   stoppedReason: text("stopped_reason"),
+  // Processing lock to prevent double-sends
+  isProcessing: boolean("is_processing").default(false),
+  processingStartedAt: text("processing_started_at"),
+  lastStepSentAt: text("last_step_sent_at"),
 });
 
 export const insertSequenceEnrollmentSchema = createInsertSchema(sequenceEnrollments).omit({ id: true });
@@ -414,3 +421,35 @@ export const insertUserSchema = createInsertSchema(users).pick({
 
 export type InsertUser = z.infer<typeof insertUserSchema>;
 export type User = typeof users.$inferSelect;
+
+// SMTP Rotation State - persists rotation cursor across restarts
+export const smtpRotationState = pgTable("smtp_rotation_state", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  campaignId: varchar("campaign_id"), // null for global rotation
+  currentSmtpIndex: integer("current_smtp_index").default(0),
+  lastRotatedAt: text("last_rotated_at"),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const insertSmtpRotationStateSchema = createInsertSchema(smtpRotationState).omit({ id: true });
+export type InsertSmtpRotationState = z.infer<typeof insertSmtpRotationStateSchema>;
+export type SmtpRotationState = typeof smtpRotationState.$inferSelect;
+
+// Dashboard Stats Cache - caches aggregated stats for performance
+export const dashboardStatsCache = pgTable("dashboard_stats_cache", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  totalLeads: integer("total_leads").default(0),
+  totalCampaigns: integer("total_campaigns").default(0),
+  emailsSent: integer("emails_sent").default(0),
+  openRate: integer("open_rate").default(0), // stored as percentage * 100
+  clickRate: integer("click_rate").default(0),
+  bounceRate: integer("bounce_rate").default(0),
+  verifiedEmails: integer("verified_emails").default(0),
+  invalidEmails: integer("invalid_emails").default(0),
+  cachedAt: text("cached_at").notNull(),
+  expiresAt: text("expires_at").notNull(),
+});
+
+export const insertDashboardStatsCacheSchema = createInsertSchema(dashboardStatsCache).omit({ id: true });
+export type InsertDashboardStatsCache = z.infer<typeof insertDashboardStatsCacheSchema>;
+export type DashboardStatsCache = typeof dashboardStatsCache.$inferSelect;

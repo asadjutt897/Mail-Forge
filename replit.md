@@ -148,6 +148,18 @@ The app runs on port 5000 with `npm run dev`. The Vite dev server handles both f
 - Duplicate email prevention for leads
 - Data now persists across server restarts and page refreshes
 
+### Data Integrity Fixes
+- **Cascade Delete**: Deleting a lead list now cascades to remove all memberships
+- **Duplicate Prevention**: `addLeadToList` checks for existing membership before inserting
+- **Bulk Import Deduplication**: CSV imports now deduplicate within batch AND check existing emails
+- **Email Validation**: Bulk import validates email format before inserting
+- **Sequence Processing Lock**: Uses `isProcessing` flag with try-finally to prevent double-sends
+- **Lead-List Relationship**: Many-to-many via `leadListMemberships` table with proper cascade
+
+### Schema Additions
+- `sequenceEnrollments`: Added `isProcessing`, `processingStartedAt`, `lastStepSentAt` for race condition prevention
+- `storage.ts`: Added `lockEnrollmentForProcessing()` and `unlockEnrollment()` methods
+
 ## Design System
 Follows Fluent Design principles with:
 - Segoe UI typography

@@ -166,6 +166,8 @@ export interface IStorage {
   createSequenceEnrollment(enrollment: InsertSequenceEnrollment): Promise<SequenceEnrollment>;
   updateSequenceEnrollment(id: string, enrollment: Partial<InsertSequenceEnrollment>): Promise<SequenceEnrollment | undefined>;
   getActiveEnrollmentsForSending(): Promise<SequenceEnrollment[]>;
+  lockEnrollmentForProcessing(id: string): Promise<boolean>;
+  unlockEnrollment(id: string): Promise<void>;
 
   getUnsubscribes(): Promise<Unsubscribe[]>;
   getUnsubscribeByEmail(email: string): Promise<Unsubscribe | undefined>;
@@ -279,6 +281,9 @@ export class DatabaseStorage implements IStorage {
   }
 
   async deleteLeadList(id: string): Promise<boolean> {
+    // Cascade delete: remove all memberships for this list first
+    await db.delete(leadListMemberships).where(eq(leadListMemberships.listId, id));
+    // Also update legacy listId field
     await db.update(leads).set({ listId: null }).where(eq(leads.listId, id));
     const deleted = await db.delete(leadLists).where(eq(leadLists.id, id)).returning();
     return deleted.length > 0;
@@ -289,27 +294,51 @@ export class DatabaseStorage implements IStorage {
     const memberships = await db.select().from(leadListMemberships).where(eq(leadListMemberships.listId, listId));
     if (memberships.length === 0) return [];
     
-    const leadIds = memberships.map(m => m.leadId);
+    const leadIds = memberships.map((m: { leadId: string }) => m.leadId);
     const result = await db.select().from(leads).where(
-      or(...leadIds.map(id => eq(leads.id, id)))
+      or(...leadIds.map((id: string) => eq(leads.id, id)))
     ).orderBy(desc(leads.createdAt));
     return result;
   }
 
   async addLeadToList(leadId: string, listId: string): Promise<LeadListMembership> {
+    // Check if membership already exists to prevent duplicates
+    const existing = await this.isLeadInList(leadId, listId);
+    if (existing) {
+      // Return existing membership instead of creating duplicate
+      const [existingMembership] = await db.select().from(leadListMemberships).where(
+        and(eq(leadListMemberships.leadId, leadId), eq(leadListMemberships.listId, listId))
+      );
+      return existingMembership;
+    }
+    
     const [membership] = await db.insert(leadListMemberships).values({
       leadId,
       listId,
       addedAt: new Date().toISOString(),
     }).returning();
+    
+    // Update list count
+    await db.update(leadLists)
+      .set({ leadCount: sql`${leadLists.leadCount} + 1` })
+      .where(eq(leadLists.id, listId));
+    
     return membership;
   }
 
   async removeLeadFromList(leadId: string, listId: string): Promise<boolean> {
-    const result = await db.delete(leadListMemberships).where(
+    const deleted = await db.delete(leadListMemberships).where(
       and(eq(leadListMemberships.leadId, leadId), eq(leadListMemberships.listId, listId))
-    );
-    return true;
+    ).returning();
+    
+    if (deleted.length > 0) {
+      // Update list count
+      await db.update(leadLists)
+        .set({ leadCount: sql`GREATEST(${leadLists.leadCount} - 1, 0)` })
+        .where(eq(leadLists.id, listId));
+      return true;
+    }
+    return false;
   }
 
   async getListsForLead(leadId: string): Promise<LeadListMembership[]> {
@@ -644,11 +673,39 @@ export class DatabaseStorage implements IStorage {
 
   async getActiveEnrollmentsForSending(): Promise<SequenceEnrollment[]> {
     const now = new Date().toISOString();
+    // Only get enrollments that are not currently being processed (prevents double-sends)
     return db.select().from(sequenceEnrollments)
       .where(and(
         eq(sequenceEnrollments.status, "active"),
-        lte(sequenceEnrollments.nextSendAt, now)
+        lte(sequenceEnrollments.nextSendAt, now),
+        or(
+          eq(sequenceEnrollments.isProcessing, false),
+          sql`${sequenceEnrollments.isProcessing} IS NULL`
+        )
       ));
+  }
+  
+  async lockEnrollmentForProcessing(id: string): Promise<boolean> {
+    const [updated] = await db.update(sequenceEnrollments)
+      .set({ 
+        isProcessing: true, 
+        processingStartedAt: new Date().toISOString() 
+      })
+      .where(and(
+        eq(sequenceEnrollments.id, id),
+        or(
+          eq(sequenceEnrollments.isProcessing, false),
+          sql`${sequenceEnrollments.isProcessing} IS NULL`
+        )
+      ))
+      .returning();
+    return !!updated;
+  }
+  
+  async unlockEnrollment(id: string): Promise<void> {
+    await db.update(sequenceEnrollments)
+      .set({ isProcessing: false, processingStartedAt: null })
+      .where(eq(sequenceEnrollments.id, id));
   }
 
   async getUnsubscribes(): Promise<Unsubscribe[]> {

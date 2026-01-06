@@ -68,7 +68,7 @@ function verifyEmail(email: string): { status: "valid" | "invalid" | "risky"; re
 function extractEmailsFromText(text: string): string[] {
   const emailRegex = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
   const matches = text.match(emailRegex) || [];
-  return [...new Set(matches)]; // Remove duplicates
+  return Array.from(new Set(matches)); // Remove duplicates
 }
 
 // Parse CSV data
@@ -811,11 +811,42 @@ export async function registerRoutes(
         return res.status(400).json({ error: "No valid data found in CSV" });
       }
 
-      const leads = [];
-      for (const row of parsed) {
-        // Check for duplicate
+      // Deduplicate within the batch by email
+      const seenEmails = new Set<string>();
+      const uniqueParsed = parsed.filter(row => {
+        const email = row.email?.toLowerCase();
+        if (!email || seenEmails.has(email)) return false;
+        seenEmails.add(email);
+        return true;
+      });
+
+      const newLeads = [];
+      const existingLeadsAddedToList = [];
+      const skipped = { duplicateInDb: 0, invalidEmail: 0 };
+      
+      for (const row of uniqueParsed) {
+        // Validate email format
+        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+        if (!emailRegex.test(row.email)) {
+          skipped.invalidEmail++;
+          continue;
+        }
+        
+        // Check for duplicate in database
         const existing = await storage.getLeadByEmail(row.email);
-        if (existing) continue;
+        if (existing) {
+          skipped.duplicateInDb++;
+          // If lead exists and listId provided, add to list
+          if (listId) {
+            try {
+              await storage.addLeadToList(existing.id, listId);
+              existingLeadsAddedToList.push(existing);
+            } catch {
+              // Silently skip if already in list
+            }
+          }
+          continue;
+        }
 
         const lead = await storage.createLead({
           email: row.email,
@@ -825,11 +856,11 @@ export async function registerRoutes(
           title: row.title || null,
           phone: row.phone || null,
           tags: row.tags || null,
-          listId: null, // No longer use single listId
+          listId: null,
           createdAt: new Date().toISOString(),
           verificationStatus: "pending",
         });
-        leads.push(lead);
+        newLeads.push(lead);
         
         // Add to list via junction table if listId provided
         if (listId) {
@@ -837,14 +868,19 @@ export async function registerRoutes(
         }
       }
 
-      // Update list count if leads were added to a list
-      if (listId && leads.length > 0) {
+      // Update list count after all operations
+      if (listId) {
         const memberships = await storage.getLeadMembershipsByListId(listId);
         await storage.updateLeadList(listId, { leadCount: memberships.length });
       }
 
-      await logActivity("lead", null, "Bulk imported leads", `${leads.length} leads imported`);
-      res.json({ count: leads.length, leads });
+      await logActivity("lead", null, "Bulk imported leads", `${newLeads.length} new, ${existingLeadsAddedToList.length} existing added to list, ${skipped.invalidEmail} invalid`);
+      res.json({ 
+        count: newLeads.length, 
+        leads: newLeads,
+        existingAddedToList: existingLeadsAddedToList.length,
+        skippedInvalid: skipped.invalidEmail
+      });
     } catch (error) {
       res.status(500).json({ error: "Failed to import leads" });
     }

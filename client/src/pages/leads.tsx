@@ -264,7 +264,7 @@ export default function LeadsPage() {
   };
 
   // Get unique companies for filter dropdown
-  const uniqueCompanies = [...new Set(leads?.map(l => l.company).filter(Boolean) || [])].sort() as string[];
+  const uniqueCompanies = Array.from(new Set(leads?.map(l => l.company).filter(Boolean) || [])).sort() as string[];
 
   const filteredLeads = leads?.filter((lead) => {
     const matchesSearch =
