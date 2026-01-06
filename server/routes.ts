@@ -764,11 +764,19 @@ export async function registerRoutes(
         title: title || null,
         phone: phone || null,
         tags: tags || null,
-        listId: listId || null,
+        listId: null, // No longer use single listId
         createdAt: new Date().toISOString(),
         verificationStatus: "pending",
       };
       const lead = await storage.createLead(data);
+      
+      // If a list was specified, create a membership
+      if (listId) {
+        await storage.addLeadToList(lead.id, listId);
+        const memberships = await storage.getLeadMembershipsByListId(listId);
+        await storage.updateLeadList(listId, { leadCount: memberships.length });
+      }
+      
       await logActivity("lead", lead.id, "Created lead", lead.email);
       res.json(lead);
     } catch (error) {
@@ -802,11 +810,22 @@ export async function registerRoutes(
           title: row.title || null,
           phone: row.phone || null,
           tags: row.tags || null,
-          listId: listId || null,
+          listId: null, // No longer use single listId
           createdAt: new Date().toISOString(),
           verificationStatus: "pending",
         });
         leads.push(lead);
+        
+        // Add to list via junction table if listId provided
+        if (listId) {
+          await storage.addLeadToList(lead.id, listId);
+        }
+      }
+
+      // Update list count if leads were added to a list
+      if (listId && leads.length > 0) {
+        const memberships = await storage.getLeadMembershipsByListId(listId);
+        await storage.updateLeadList(listId, { leadCount: memberships.length });
       }
 
       await logActivity("lead", null, "Bulk imported leads", `${leads.length} leads imported`);

@@ -126,6 +126,7 @@ export default function LeadsPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/leads"] });
       queryClient.invalidateQueries({ queryKey: ["/api/lead-lists"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/lead-memberships"] });
       queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
       queryClient.invalidateQueries({ queryKey: ["/api/activities"] });
       setIsCreateDialogOpen(false);
@@ -144,6 +145,7 @@ export default function LeadsPage() {
     onSuccess: (data: any) => {
       queryClient.invalidateQueries({ queryKey: ["/api/leads"] });
       queryClient.invalidateQueries({ queryKey: ["/api/lead-lists"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/lead-memberships"] });
       queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
       queryClient.invalidateQueries({ queryKey: ["/api/activities"] });
       setIsUploadDialogOpen(false);
@@ -179,6 +181,7 @@ export default function LeadsPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/lead-lists"] });
       queryClient.invalidateQueries({ queryKey: ["/api/leads"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/lead-memberships"] });
       setListFilter("all");
       toast({ title: "List deleted" });
     },
